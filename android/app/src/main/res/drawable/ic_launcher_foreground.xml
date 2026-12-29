@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Shield -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,28 L76,36 L76,54 C76,67 66,77 54,81 C42,77 32,67 32,54 L32,36 Z" />
+    <!-- Saffron / green halves -->
+    <path
+        android:fillColor="#FF9933"
+        android:pathData="M54,32 L72,38.5 L72,46 L36,46 L36,38.5 Z" />
+    <path
+        android:fillColor="#138808"
+        android:pathData="M36,58 L72,58 C70.5,66 63.5,73 54,76.6 C44.5,73 37.5,66 36,58 Z" />
+    <!-- Medical cross -->
+    <path
+        android:fillColor="#1B3A6B"
+        android:pathData="M50,42 h8 v8 h8 v8 h-8 v8 h-8 v-8 h-8 v-8 h8 z" />
+</vector>

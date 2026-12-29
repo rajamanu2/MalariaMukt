@@ -1,0 +1,9 @@
+{
+    "published_at":  "2026-12-29T10:15:24Z",
+    "apk_url":  "/MalariaMukt-v1.7.1.apk",
+    "release_notes":  "v1.7.1: Added Back button in Health Vault, instant update checks on app resume, clickable App Updates row, and faster 15-min background update push notifications.",
+    "version_name":  "1.7.1",
+    "force_update":  false,
+    "version_code":  9,
+    "play_store_url":  "https://play.google.com/store/apps/details?id=com.ncvbdc.malariamukt"
+}

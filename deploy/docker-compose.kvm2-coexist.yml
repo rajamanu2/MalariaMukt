@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: ncvbdc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ncvbdc_asr_2026_secure}
+      POSTGRES_DB: malaria_ncvbdc
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ncvbdc -d malaria_ncvbdc"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ../backend
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg2://ncvbdc:${POSTGRES_PASSWORD:-ncvbdc_asr_2026_secure}@db:5432/malaria_ncvbdc
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://189.31.80.224:8090}
+      ABDM_BASE_URL: ${ABDM_BASE_URL:-https://dev.abdm.gov.in}
+      ABDM_CLIENT_ID: ${ABDM_CLIENT_ID:-}
+      ABDM_CLIENT_SECRET: ${ABDM_CLIENT_SECRET:-}
+      ABDM_HIP_ID: ${ABDM_HIP_ID:-IN-AP-ASR-HIP-001}
+      ABDM_HIU_ID: ${ABDM_HIU_ID:-IN-AP-ASR-HIU-001}
+      IHIP_API_URL: ${IHIP_API_URL:-}
+      IHIP_API_TOKEN: ${IHIP_API_TOKEN:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8090:8000"
+    volumes:
+      - uploads_data:/app/uploads
+      - ../frontend/dist:/app/frontend/dist:ro
+      - ../context:/app/context:ro
+      - ../knowledge_base:/app/knowledge_base:ro
+      - ../malaria_report_kb:/app/malaria_report_kb:ro
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  uploads_data:

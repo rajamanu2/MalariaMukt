@@ -1,0 +1,144 @@
+@import "tailwindcss";
+
+:root {
+  font-family: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Telugu", system-ui, -apple-system, sans-serif;
+}
+
+/* Indian tricolour strip */
+.tricolor-bar {
+  height: 5px;
+  background: linear-gradient(90deg, #ff9933 0%, #ff9933 33.3%, #ffffff 33.3%, #ffffff 66.6%, #138808 66.6%, #138808 100%);
+}
+
+/* "What's New" ticker */
+.marquee {
+  overflow: hidden;
+  white-space: nowrap;
+}
+.marquee-inner {
+  display: inline-block;
+  animation: marquee 45s linear infinite;
+}
+.marquee:hover .marquee-inner {
+  animation-play-state: paused;
+}
+@keyframes marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+/* Blinking NEW badge used on government notice boards */
+.blink {
+  animation: blink 1.2s step-start infinite;
+}
+@keyframes blink {
+  50% { opacity: 0.25; }
+}
+
+/* Government section heading with saffron underline */
+.gov-heading {
+  position: relative;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #d0d7e2;
+}
+.gov-heading::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -2px;
+  width: 72px;
+  height: 3px;
+  background: #f7931e;
+}
+
+/* Carousel fade */
+.slide-fade {
+  animation: slideFade 0.6s ease;
+}
+@keyframes slideFade {
+  from { opacity: 0.2; }
+  to { opacity: 1; }
+}
+
+/* Captcha look */
+.captcha-box {
+  background-image: repeating-linear-gradient(45deg, #e8edf5 0 6px, #f6f8fb 6px 12px);
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: 6px;
+  text-decoration: line-through;
+  text-decoration-color: rgba(27, 58, 107, 0.35);
+}
+
+.high-contrast {
+  background-color: #000000 !important;
+  color: #ffff00 !important;
+}
+.high-contrast .gov-card {
+  background-color: #111111 !important;
+  color: #ffffff !important;
+  border-color: #ffff00 !important;
+}
+
+.skip-link:focus {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 9999;
+  background: #1b3a6b;
+  color: #ffffff;
+  padding: 8px 14px;
+  border: 2px solid #f7931e;
+}
+
+.login-medical-bg {
+  background-color: #f4f7fb;
+  background-image:
+    radial-gradient(circle at 12% 18%, rgba(27, 58, 107, 0.06) 0%, transparent 45%),
+    radial-gradient(circle at 88% 82%, rgba(19, 136, 8, 0.06) 0%, transparent 42%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='%231B3A6B' fill-opacity='0.045'%3E%3Crect x='28' y='18' width='8' height='28' rx='1.5'/%3E%3Crect x='18' y='28' width='28' height='8' rx='1.5'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Dark theme support */
+html.dark-theme body,
+html.dark-theme #top {
+  background-color: #0f172a !important;
+  color: #f1f5f9;
+}
+html.dark-theme header,
+html.dark-theme aside > div,
+html.dark-theme .gov-card,
+html.dark-theme .bg-white {
+  background-color: #1e293b !important;
+  color: #f1f5f9 !important;
+  border-color: #334155 !important;
+}
+html.dark-theme .bg-\[\#F8FAFC\],
+html.dark-theme .bg-\[\#F4F7FB\],
+html.dark-theme .bg-\[\#EEF1F5\] {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+html.dark-theme .login-medical-bg {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+}
+html.dark-theme .text-\[\#1B3A6B\],
+html.dark-theme .text-\[\#0F172A\],
+html.dark-theme .text-\[\#2C3E50\],
+html.dark-theme .text-\[\#1E293B\] {
+  color: #e2e8f0 !important;
+}
+html.dark-theme .text-\[\#475569\],
+html.dark-theme .text-\[\#5A6B85\],
+html.dark-theme .text-\[\#64748B\],
+html.dark-theme .text-\[\#334155\] {
+  color: #cbd5e1 !important;
+}
+html.dark-theme input,
+html.dark-theme select,
+html.dark-theme textarea {
+  background-color: #0f172a !important;
+  color: #f1f5f9 !important;
+  border-color: #475569 !important;
+}

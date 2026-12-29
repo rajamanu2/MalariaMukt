@@ -1,0 +1,24 @@
+[project]
+name = "ncvbdc-malaria-backend"
+version = "1.0.0"
+description = "NCVBDC / ICMR-NIMR Malaria Elimination Surveillance & CDSS Backend"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "sqlalchemy>=2.0.35",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.5.0",
+    "python-multipart>=0.0.12",
+    "httpx>=0.27.0",
+    "pillow>=13.0.0",
+    "pypdf>=5.0.0",
+    "pytesseract>=0.3.13",
+    "python-docx>=1.1.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "httpx>=0.27.0",
+]
