@@ -507,7 +507,7 @@ export function RagChatbot({
           langCode: res.lang_code || langCode,
           cb: buildVoiceCallbacks(),
           fetchTtsBlob: (t, l, s) => api.voiceTts(t, l, s),
-          enableVadBargeIn: true,
+          enableVadBargeIn: false,
         });
       }
     } else {
@@ -818,7 +818,7 @@ export function RagChatbot({
                                 langCode,
                                 cb: buildVoiceCallbacks(),
                                 fetchTtsBlob: (t, l, s) => api.voiceTts(t, l, s),
-                                enableVadBargeIn: true,
+                                enableVadBargeIn: false,
                               });
                             }
                           }}

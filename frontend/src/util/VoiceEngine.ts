@@ -95,6 +95,8 @@ export class SovereignVoiceEngine {
   private audioEl: HTMLAudioElement | null = null;
   private persistentAudioEl: HTMLAudioElement | null = null;
   private audioUnlocked = false;
+  private playbackCtx: AudioContext | null = null;
+  private activeSourceNode: AudioBufferSourceNode | null = null;
   private audioObjectUrl: string | null = null;
   private audioCtx: AudioContext | null = null;
   private micStream: MediaStream | null = null;
@@ -104,12 +106,29 @@ export class SovereignVoiceEngine {
   private ttsAbortController: AbortController | null = null;
 
   /**
-   * Synchronously unlock browser HTMLAudioElement & speechSynthesis inside a user gesture.
-   * Prevents Chrome/Android autoplay blocks when async /api/voice/tts audio arrives later.
+   * Synchronously unlock Web Audio API AudioContext, HTMLAudioElement, and speechSynthesis
+   * inside a user gesture so async /api/voice/tts playback is never blocked by Chrome/Android.
    */
   unlockAudio(): void {
     if (typeof window === "undefined") return;
     try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        if (!this.playbackCtx || this.playbackCtx.state === "closed") {
+          this.playbackCtx = new AudioCtx();
+        }
+        if (this.playbackCtx.state === "suspended") {
+          void this.playbackCtx.resume();
+        }
+        // Play a 1-sample silent buffer to permanently unlock AudioContext output
+        const silentBuf = this.playbackCtx.createBuffer(1, 1, 22050);
+        const src = this.playbackCtx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(this.playbackCtx.destination);
+        src.start(0);
+      }
       if (!this.persistentAudioEl && typeof Audio !== "undefined") {
         this.persistentAudioEl = new Audio();
         this.persistentAudioEl.preload = "auto";
@@ -124,7 +143,7 @@ export class SovereignVoiceEngine {
             if (this.persistentAudioEl) this.persistentAudioEl.currentTime = 0;
             this.audioUnlocked = true;
           }).catch(() => {
-            // ignore if browser still requires another gesture
+            // ignore
           });
         }
       }
@@ -400,7 +419,7 @@ export class SovereignVoiceEngine {
             window.setTimeout(() => {
               controller.abort();
               resolve(null);
-            }, 2200)
+            }, 6500)
           ),
         ]);
       } catch {
@@ -447,7 +466,7 @@ export class SovereignVoiceEngine {
     enableVadBargeIn?: boolean,
     sessionId?: number
   ): Promise<boolean> {
-    if (typeof window === "undefined" || typeof Audio === "undefined") {
+    if (typeof window === "undefined") {
       return false;
     }
     if (sessionId !== undefined && sessionId !== this.speakSessionId) {
@@ -459,11 +478,57 @@ export class SovereignVoiceEngine {
     this.revokeAudioInternal();
     this.bargeInTriggered = false;
 
+    // 1. Primary path: Unlocked Web Audio API AudioContext (immune to <audio> autoplay blocks)
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      try {
+        if (!this.playbackCtx || this.playbackCtx.state === "closed") {
+          this.playbackCtx = new AudioCtx();
+        }
+        const ctx = this.playbackCtx;
+        if (ctx.state === "suspended") {
+          await ctx.resume();
+        }
+        const arrayBuf = await blob.arrayBuffer();
+        if (sessionId !== undefined && sessionId !== this.speakSessionId) {
+          return false;
+        }
+        const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
+        if (sessionId !== undefined && sessionId !== this.speakSessionId) {
+          return false;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(ctx.destination);
+        this.activeSourceNode = src;
+        src.onended = () => {
+          if (this.activeSourceNode === src) {
+            this.activeSourceNode = null;
+          }
+          this.stopVadMonitor();
+          if (!this.bargeInTriggered && this.state === "SPEAKING") {
+            this.setState("IDLE", cb);
+          }
+        };
+        this.setState("SPEAKING", cb);
+        src.start(0);
+        if (enableVadBargeIn) {
+          void this.startVadMonitor(langCode, cb);
+        }
+        return true;
+      } catch {
+        this.activeSourceNode = null;
+      }
+    }
+
+    // 2. Fallback path: Fresh HTMLAudioElement (never reuse cleared element)
+    if (typeof Audio === "undefined") {
+      return false;
+    }
     const url = URL.createObjectURL(blob);
-    const audio = this.persistentAudioEl || new Audio();
-    this.persistentAudioEl = audio;
-    audio.src = url;
-    audio.currentTime = 0;
+    const audio = new Audio(url);
     this.audioObjectUrl = url;
     this.audioEl = audio;
 
@@ -531,7 +596,10 @@ export class SovereignVoiceEngine {
     const shortLang = bcp47.split("-")[0];
     const matched =
       voices.find((v) => v.lang.toLowerCase() === bcp47.toLowerCase()) ||
-      voices.find((v) => v.lang.toLowerCase().startsWith(shortLang));
+      voices.find((v) => v.lang.toLowerCase().startsWith(shortLang)) ||
+      voices.find((v) => v.lang.toLowerCase() === "en-in") ||
+      voices.find((v) => v.lang.toLowerCase().startsWith("en")) ||
+      voices[0];
 
     // Split >240-char responses at sentence boundaries to avoid Chrome 15s speechSynthesis stall
     const chunks: string[] = [];
@@ -628,11 +696,25 @@ export class SovereignVoiceEngine {
   }
 
   private revokeAudioInternal(): void {
+    if (this.activeSourceNode) {
+      try {
+        this.activeSourceNode.onended = null;
+        this.activeSourceNode.stop();
+        this.activeSourceNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.activeSourceNode = null;
+    }
     if (this.audioEl) {
       try {
+        this.audioEl.onplay = null;
+        this.audioEl.onended = null;
+        this.audioEl.onerror = null;
         this.audioEl.pause();
         this.audioEl.currentTime = 0;
-        this.audioEl.src = "";
+        this.audioEl.removeAttribute("src");
+        this.audioEl.load();
       } catch {
         // ignore
       }

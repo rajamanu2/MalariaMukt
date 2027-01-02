@@ -379,7 +379,7 @@ export function App() {
           langCode: g.lang_code || langCode,
           cb: orbCallbacks(),
           fetchTtsBlob: (t, l, s) => api.voiceTts(t, l, s),
-          enableVadBargeIn: true,
+          enableVadBargeIn: false,
         });
       })
       .catch(() => {});
@@ -439,8 +439,8 @@ export function App() {
         text: replyText,
         langCode: effectiveLang,
         cb: orbCallbacks(),
-        fetchTtsBlob: (t, l) => api.voiceTts(t, l),
-        enableVadBargeIn: true,
+        fetchTtsBlob: (t, l, s) => api.voiceTts(t, l, s),
+        enableVadBargeIn: false,
       });
     } else {
       setOrbVoiceState("IDLE");
