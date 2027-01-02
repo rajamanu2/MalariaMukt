@@ -93,6 +93,8 @@ class VoiceCommandRequest(BaseModel):
     doc_id: int | None = None
     current_screen: str = Field(default="home", max_length=64)
     include_audio: bool = False
+    disease: str | None = Field(default=None, max_length=80)
+    top_k: int = Field(default=4, ge=1, le=8)
     history: list[dict[str, str]] | None = None
 
 
@@ -347,12 +349,14 @@ async def post_voice_command(req: VoiceCommandRequest, db: Session = Depends(get
         r = rag_engine.answer_query(
             req.transcript,
             db=db,
+            top_k=req.top_k,
             abha_id=effective_abha,
             patient_name=req.patient_name,
             doc_id=req.doc_id,
             lang_code=lang,
             role=req.role,
             current_screen=req.current_screen,
+            disease=req.disease,
         )
         return _maybe_enrich_with_slm(
             query=req.transcript,

@@ -113,6 +113,39 @@ def test_newly_added_who_ncvbdc_icmr_resources_rag():
             assert expected_file in cited, f"Expected {expected_file}, got {cited}"
 
 
+def test_voice_command_rag_interlink_and_disease_filter():
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/voice/command",
+            json={
+                "transcript": "What are the spoken triage guidelines for Dengue, JE/AES, and 104 helpline in ASR District?",
+                "lang_code": "en",
+                "disease": "Malaria",
+                "top_k": 4,
+                "include_audio": False,
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["intent"] != "off_topic_redirect"
+        assert body.get("sources"), "Voice command must return grounded RAG sources"
+        assert body.get("spoken_text") or body.get("answer")
+
+        res_quick = client.post(
+            "/api/voice/command",
+            json={
+                "transcript": "Give me the ASR District 1-3-7 SLA, Friday Dry Day, and 104 108 14555 helpline quick reference",
+                "lang_code": "en",
+                "top_k": 4,
+                "include_audio": False,
+            },
+        )
+        assert res_quick.status_code == 200
+        q_body = res_quick.json()
+        cited = {s.get("file", "") for s in q_body.get("sources", [])}
+        assert "voice_multidisease_asr_quick_reference.md" in cited, f"Got {cited}"
+
+
 def test_deep_resistance_lf_je_and_stop_diarrhoea_rag():
     with TestClient(app) as client:
         cases = [
@@ -140,3 +173,36 @@ def test_deep_resistance_lf_je_and_stop_diarrhoea_rag():
             assert body["intent"] != "off_topic_redirect"
             cited = {s.get("file", "") for s in body.get("sources", [])}
             assert expected_file in cited, f"Expected {expected_file}, got {cited}"
+
+
+def test_voice_command_rag_interlink_and_disease_filter():
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/voice/command",
+            json={
+                "transcript": "What are the spoken triage guidelines for Dengue, JE/AES, and 104 helpline in ASR District?",
+                "lang_code": "en",
+                "disease": "Malaria",
+                "top_k": 4,
+                "include_audio": False,
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["intent"] != "off_topic_redirect"
+        assert body.get("sources"), "Voice command must return grounded RAG sources"
+        assert body.get("spoken_text") or body.get("answer")
+
+        res_quick = client.post(
+            "/api/voice/command",
+            json={
+                "transcript": "Give me the ASR District 1-3-7 SLA, Friday Dry Day, and 104 108 14555 helpline quick reference",
+                "lang_code": "en",
+                "top_k": 4,
+                "include_audio": False,
+            },
+        )
+        assert res_quick.status_code == 200
+        q_body = res_quick.json()
+        cited = {s.get("file", "") for s in q_body.get("sources", [])}
+        assert "voice_multidisease_asr_quick_reference.md" in cited, f"Got {cited}"

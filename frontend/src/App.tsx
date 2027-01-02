@@ -119,11 +119,18 @@ export function App() {
   const [dutiesOpen, setDutiesOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [selectedDisease, setSelectedDisease] = useState<string>("All Diseases");
   const [orbOpen, setOrbOpen] = useState(false);
   const [orbVoiceState, setOrbVoiceState] = useState<VoiceState>("IDLE");
   const [orbTranscript, setOrbTranscript] = useState("");
   const [orbReply, setOrbReply] = useState("");
+  const [orbSources, setOrbSources] = useState<ChatResponse["sources"]>([]);
   const [orbError, setOrbError] = useState("");
+  const [voiceSyncTurn, setVoiceSyncTurn] = useState<{
+    id: string;
+    userText: string;
+    response: ChatResponse;
+  } | null>(null);
   const orbHistoryRef = useRef<Array<{ role: "user" | "assistant"; text: string }>>([]);
   const orbEngineRef = useRef<SovereignVoiceEngine | null>(null);
   const navScrollRef = useRef<HTMLDivElement | null>(null);
@@ -350,14 +357,20 @@ export function App() {
   };
 
   useEffect(() => {
-    if (!orbOpen || orbReply || !session) return;
+    if (!orbOpen || orbReply) return;
     let cancelled = false;
     void api
       .fetchVoiceGreeting({
-        abha_id: session.role === "citizen" ? session.identifier : undefined,
-        patient_name: session.user_name,
+        abha_id: session?.role === "citizen" ? session.identifier : undefined,
+        patient_name: session?.user_name || "Friend",
         lang_code: langCode,
-        include_audio: true,
+        include_audio: false,
+        role: session?.role ?? "citizen",
+        level: session?.level,
+        district: session?.district,
+        block: session?.block,
+        sub_center: session?.sub_center,
+        role_title: session?.role_title,
       })
       .then((g) => {
         if (cancelled || !g.greeting) return;
@@ -399,12 +412,14 @@ export function App() {
   const handleOrbResponse = (res: ChatResponse, userTurn?: string) => {
     const replyText = cleanUserText(res.spoken_text || res.answer || "");
     if (replyText) setOrbReply(replyText);
+    setOrbSources(res.sources || []);
     const uTxt = (userTurn || res.transcript || "").trim();
     if (uTxt || replyText) {
       const next = [...orbHistoryRef.current];
       if (uTxt) next.push({ role: "user", text: uTxt });
       if (replyText) next.push({ role: "assistant", text: replyText });
       orbHistoryRef.current = next.slice(-6);
+      setVoiceSyncTurn({ id: `${Date.now()}-${Math.random()}`, userText: uTxt, response: res });
     }
     const effectiveLang =
       (res.client_action?.type === "SWITCH_LANGUAGE" && (res.client_action.lang_code || res.lang_code)) ||
@@ -447,8 +462,15 @@ export function App() {
         abha_id: session?.role === "citizen" ? session.identifier : undefined,
         patient_name: session?.user_name,
         role: session?.role ?? "citizen",
+        level: session?.level,
+        district: session?.district,
+        block: session?.block,
+        sub_center: session?.sub_center,
+        role_title: session?.role_title,
         current_screen: session?.role === "citizen" ? citizenTab : activeTab,
-        include_audio: true,
+        disease: selectedDisease !== "All Diseases" ? selectedDisease : undefined,
+        top_k: 4,
+        include_audio: false,
         history: orbHistoryRef.current.slice(-6),
       });
       handleOrbResponse(res, q);
@@ -464,7 +486,13 @@ export function App() {
     try {
       const res = await api.voiceAudioCommand(blob, langCode, {
         abha_id: session?.role === "citizen" ? session.identifier : undefined,
+        patient_name: session?.user_name,
         role: session?.role ?? "citizen",
+        level: session?.level,
+        district: session?.district,
+        block: session?.block,
+        sub_center: session?.sub_center,
+        role_title: session?.role_title,
         current_screen: session?.role === "citizen" ? citizenTab : activeTab,
       });
       if (res.transcript?.trim()) {
@@ -1244,6 +1272,7 @@ export function App() {
                   orbEngineRef.current?.stopAll({ onStateChange: setOrbVoiceState });
                   setOrbOpen(false);
                   setOrbReply("");
+                  setOrbSources([]);
                   setOrbError("");
                   setOrbTranscript("");
                 }}
@@ -1261,6 +1290,25 @@ export function App() {
             {orbReply && (
               <div className="mt-1 rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1.5 text-[11px] leading-snug text-[#1E293B]">
                 {orbReply}
+              </div>
+            )}
+            {(orbSources?.length || orbReply) && (
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
+                <span className="font-semibold text-[#138808]">
+                  {orbSources && orbSources.length > 0
+                    ? `RAG: ${orbSources.length} KB source${orbSources.length > 1 ? "s" : ""} linked`
+                    : "Synced with Live Chat"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrbOpen(false);
+                    setChatOpen(true);
+                  }}
+                  className="font-bold text-[#1B3A6B] underline hover:text-[#F7931E]"
+                >
+                  Open in Live Chat →
+                </button>
               </div>
             )}
             {orbError && <div className="mt-1 font-semibold text-[#B91C1C]">{orbError}</div>}
@@ -1333,6 +1381,15 @@ export function App() {
         onExternalOpenChange={(next) => {
           setChatOpen(next);
           if (next) setOrbOpen(false);
+        }}
+        externalTurn={voiceSyncTurn}
+        selectedDisease={selectedDisease}
+        onSelectedDiseaseChange={setSelectedDisease}
+        onVoiceSyncTurn={(uTxt, res) => {
+          const replyText = cleanUserText(res.spoken_text || res.answer || "");
+          if (replyText) setOrbReply(replyText);
+          setOrbSources(res.sources || []);
+          if (uTxt) setOrbTranscript(uTxt);
         }}
       />
     </div>

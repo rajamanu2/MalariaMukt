@@ -1477,13 +1477,13 @@ export const api = {
     fetch("/api/voice/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ include_audio: true, ...payload }),
+      body: JSON.stringify({ include_audio: false, ...payload }),
     }).then((r) => json<ChatResponse>(r)),
   voiceCommand: (payload: VoiceCommandPayload) =>
     fetch("/api/voice/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ include_audio: true, ...payload }),
+      body: JSON.stringify({ include_audio: false, ...payload }),
     }).then((r) => json<ChatResponse>(r)),
   fetchVoiceGreeting: (opts?: {
     abha_id?: string;
@@ -2120,6 +2120,8 @@ export interface VoiceCommandPayload {
   doc_id?: number;
   current_screen?: string;
   include_audio?: boolean;
+  disease?: string;
+  top_k?: number;
   history?: { role: string; text: string }[];
 }
 

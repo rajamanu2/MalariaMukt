@@ -47,6 +47,10 @@ export interface RagChatbotProps {
   currentScreen?: string;
   externalOpen?: boolean;
   onExternalOpenChange?: (open: boolean) => void;
+  externalTurn?: { id: string; userText: string; response: ChatResponse } | null;
+  selectedDisease?: string;
+  onSelectedDiseaseChange?: (disease: string) => void;
+  onVoiceSyncTurn?: (userText: string, response: ChatResponse) => void;
 }
 
 const DISEASE_OPTIONS = [
@@ -369,6 +373,10 @@ export function RagChatbot({
   currentScreen = "home",
   externalOpen,
   onExternalOpenChange,
+  externalTurn,
+  selectedDisease: externalSelectedDisease,
+  onSelectedDiseaseChange,
+  onVoiceSyncTurn,
 }: RagChatbotProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const open = externalOpen !== undefined ? externalOpen : internalOpen;
@@ -377,7 +385,12 @@ export function RagChatbot({
     onExternalOpenChange?.(next);
   };
   const [input, setInput] = useState("");
-  const [selectedDisease, setSelectedDisease] = useState<string>("All Diseases");
+  const [internalDisease, setInternalDisease] = useState<string>("All Diseases");
+  const selectedDisease = externalSelectedDisease !== undefined ? externalSelectedDisease : internalDisease;
+  const setSelectedDisease = (next: string) => {
+    setInternalDisease(next);
+    onSelectedDiseaseChange?.(next);
+  };
   const [busy, setBusy] = useState(false);
   const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
@@ -401,10 +414,33 @@ export function RagChatbot({
   ]);
 
   const endRef = useRef<HTMLDivElement | null>(null);
+  const lastExternalTurnIdRef = useRef<string | null>(null);
   const voiceRef = useRef<SovereignVoiceEngine | null>(null);
   if (!voiceRef.current) {
     voiceRef.current = new SovereignVoiceEngine();
   }
+
+  useEffect(() => {
+    if (!externalTurn || lastExternalTurnIdRef.current === externalTurn.id) return;
+    lastExternalTurnIdRef.current = externalTurn.id;
+    const cleanReply = cleanMarkdownSource(
+      externalTurn.response.answer || externalTurn.response.spoken_text || ""
+    );
+    const uTxt = externalTurn.userText.trim();
+    setMessages((prev) => [
+      ...prev,
+      ...(uTxt ? [{ id: `vu-${externalTurn.id}`, role: "user" as const, text: uTxt }] : []),
+      {
+        id: `va-${externalTurn.id}`,
+        role: "assistant" as const,
+        text: cleanReply,
+        sources: externalTurn.response.sources,
+        live_stats: externalTurn.response.live_stats,
+        risk_metrics: externalTurn.response.risk_metrics,
+        prescription: externalTurn.response.prescription,
+      },
+    ]);
+  }, [externalTurn]);
 
   const isCitizen = session?.role === "citizen";
   const prompts =
@@ -527,33 +563,30 @@ export function RagChatbot({
     setBusy(true);
 
     try {
-      const res = opts?.viaVoice
-        ? await api.sendVoiceCommand({
-            transcript: query,
-            lang_code: langCode,
-            abha_id: isCitizen ? session?.identifier : undefined,
-            patient_name: session?.user_name,
-            role: session?.role ?? "citizen",
-            level: session?.level,
-            district: session?.district,
-            block: session?.block,
-            sub_center: session?.sub_center,
-            role_title: session?.role_title,
-            doc_id: opts.docId,
-            current_screen: currentScreen,
-            include_audio: true,
-          })
-        : await api.sendChat(query, {
-            top_k: 4,
-            abha_id: isCitizen ? session?.identifier : undefined,
-            patient_name: isCitizen ? session?.user_name : undefined,
-            doc_id: opts?.docId,
-            lang_code: langCode,
-            role: session?.role ?? "citizen",
-            current_screen: currentScreen,
-            disease: selectedDisease !== "All Diseases" ? selectedDisease : undefined,
-          });
+      const historyTail = messages.slice(-6).map((m) => ({
+        role: m.role,
+        text: m.text.slice(0, 240),
+      }));
+      const res = await api.sendVoiceCommand({
+        transcript: query,
+        lang_code: langCode,
+        abha_id: isCitizen ? session?.identifier : undefined,
+        patient_name: session?.user_name,
+        role: session?.role ?? "citizen",
+        level: session?.level,
+        district: session?.district,
+        block: session?.block,
+        sub_center: session?.sub_center,
+        role_title: session?.role_title,
+        doc_id: opts?.docId,
+        current_screen: currentScreen,
+        disease: selectedDisease !== "All Diseases" ? selectedDisease : undefined,
+        top_k: 4,
+        include_audio: false,
+        history: historyTail,
+      });
       handleResponse(res, Boolean(opts?.viaVoice));
+      onVoiceSyncTurn?.(query, res);
     } catch {
       setVoiceState("IDLE");
       setMessages((prev) => [

@@ -21,42 +21,51 @@ from app import rag_engine
 from app.bhashini_service import humanize_text_for_speech
 from app.models import CarePlanStep, CitizenDocument, MalariaCase, PatientReport, ScheduledVisit
 
-_KB_BRIEF_CACHE: tuple[float, str] | None = None
+_KB_BRIEF_CACHE: tuple[float, int, str] | None = None
 _KB_BRIEF_LOCK = threading.Lock()
 _KB_BRIEF_TTL_SEC = 600.0
 
 
-def build_preloaded_voice_kb_brief() -> str:
-    """Render a compact, structured ICMR-NIMR & medication-safety briefing from the live RAG index."""
+def invalidate_kb_brief_cache() -> None:
+    """Clear cached preloaded voice KB brief (e.g. after circular upload)."""
     global _KB_BRIEF_CACHE
+    with _KB_BRIEF_LOCK:
+        _KB_BRIEF_CACHE = None
+
+
+def build_preloaded_voice_kb_brief() -> str:
+    """Render a compact, structured ICMR-NIMR & NCVBDC multi-disease briefing from the live RAG index."""
+    global _KB_BRIEF_CACHE
+    idx = rag_engine.get_embedding_index()
+    chunk_count = len(idx.chunks)
     now = time.monotonic()
     cached = _KB_BRIEF_CACHE
-    if cached and (now - cached[0]) < _KB_BRIEF_TTL_SEC:
-        return cached[1]
+    if cached and cached[1] == chunk_count and (now - cached[0]) < _KB_BRIEF_TTL_SEC:
+        return cached[2]
 
     with _KB_BRIEF_LOCK:
         cached = _KB_BRIEF_CACHE
-        if cached and (now - cached[0]) < _KB_BRIEF_TTL_SEC:
-            return cached[1]
-        idx = rag_engine.get_embedding_index()
+        if cached and cached[1] == chunk_count and (now - cached[0]) < _KB_BRIEF_TTL_SEC:
+            return cached[2]
         kb_stats = (
-            f"Indexed Knowledge Base: {len(idx.chunks)} semantic chunks across "
-            f"{len({c.file for c in idx.chunks})} ICMR-NIMR/NCVBDC/ABDM documents."
+            f"Indexed Knowledge Base: {chunk_count} semantic chunks across "
+            f"{len({c.file for c in idx.chunks})} ICMR-NIMR/NCVBDC/IDSP/ABDM documents."
         )
         brief = (
             f"{kb_stats}\n"
-            "CORE GROUNDED CLINICAL FACTS (ICMR-NIMR / NCVBDC):\n"
+            "CORE GROUNDED CLINICAL & ASR OPERATIONAL FACTS (ICMR-NIMR / NCVBDC / IDSP):\n"
             "- Self-Medication Safety: Dolo 650 IS paracetamol; NEVER recommend Dolo 650 if the patient already took paracetamol. "
-            "Azithromycin and other antibiotics do NOT treat malaria; warn politely against self-medicating with multiple tablets/antibiotics and advise a free RDT at ASHA/PHC within 24 hours. Avoid NSAIDs/Aspirin until dengue is ruled out.\n"
-            "- P. vivax (Pv): Chloroquine 3 days (25 mg/kg total: 10+10+5) + Primaquine 14 days (0.25 mg/kg/day) after meals. "
-            "HOLD Primaquine in pregnancy, infants <1 yr, and G6PD deficiency.\n"
-            "- P. falciparum (Pf): ACT (AS-SP 3 days Rest of India; ACT-AL 3 days in NE states) + single-dose Primaquine (0.75 mg/kg) on Day 2. "
-            "1st-trimester pregnancy: Quinine + Clindamycin (7 days); 2nd/3rd trimester: ACT.\n"
-            "- Adherence & Vomiting: Always take doses after food. If vomiting occurs within 30 min, repeat dose; persistent vomiting -> PHC referral.\n"
-            "- Danger Signs (Emergency 108 / 104): Persistent vomiting, drowsiness/confusion/seizures, yellow eyes (jaundice), dark cola-colored urine, severe breathlessness, Hb <7 g/dL, bleeding.\n"
-            "- Prevention: LLIN bed nets nightly, Friday Dry Day (empty stagnant water), fortnightly ASHA surveillance, and Report Danger in-app."
+            "Azithromycin does NOT treat malaria; advise a free RDT at ASHA/PHC within 24h. Avoid NSAIDs/Aspirin until dengue is ruled out.\n"
+            "- Malaria (Pv/Pf/Severe/Resistance): Pv = Chloroquine 3d + Primaquine 14d (HOLD Primaquine in pregnancy, <1 yr, G6PD deficiency). "
+            "Pf = ACT-SP 3d (ACT-AL in NE) + Day-2 Primaquine 0.75 mg/kg; 1st-trimester pregnancy = Quinine + Clindamycin 7d. Severe = IV Artesunate (3.0 mg/kg <20kg; 2.4 mg/kg >=20kg). "
+            "Switch HRP2 RDT to pLDH RDT if pfhrp2/3 deletions >=5%; track artemisinin resistance via pfkelch13 in 28-42d TES. WHO RTS,S & R21/Matrix-M vaccines.\n"
+            "- Dengue & Chikungunya: Dengue NS1 (Days 1-5) / IgM (>Day 5), paracetamol only, NO NSAIDs/Aspirin, prophylactic platelets only <10,000/mm3. Chikungunya = polyarthralgia + supportive care + Friday Dry Day.\n"
+            "- Yellow Fever, JE/AES & Zika: Yellow Fever certificate valid 10d post-vax (lifelong). JE/AES = ABC, 20 ml/kg RL/NS, diazepam/lorazepam/phenytoin, 30-deg head up + IV mannitol, IgM ELISA, UIP SA 14-14-2 (9-12m & 16-24m). Zika in pregnancy = RT-PCR + serial fetal ultrasound for microcephaly.\n"
+            "- Filariasis, Kala-Azar & Monsoon AUF: LF = IDA triple-drug MDA (Ivermectin+DEC+Albendazole; exclude pregnant, <2y, severely ill) + MMDP. Kala-Azar (<1/10,000 block target) = rK39 + L-AmB; screen PKDL reservoir. Scrub Typhus/Lepto = Doxycycline.\n"
+            "- STOP Diarrhoea & Cholera: Plan A (ORS + Zinc 10mg <6m / 20mg 6m-5y x 10-14d), Plan B (75 ml/kg/4h), Plan C (IV RL 100 ml/kg). Cholera = halazone/bleaching powder chlorination + mandatory malaria RDT for febrile diarrhoea.\n"
+            "- ASR District Ops: L1-L8 hierarchy (ASHA to DM&HO), 1-3-7 SLA (Day 1 <=24h, Day 3 <=72h, Day 7 RACD), Friday Dry Day, 104/108/14555 helplines."
         )
-        _KB_BRIEF_CACHE = (now, brief)
+        _KB_BRIEF_CACHE = (now, chunk_count, brief)
         return brief
 
 

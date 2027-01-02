@@ -300,8 +300,23 @@ def humanize_text_for_speech(text: str, lang: str = "en") -> str:
     return out[:1200]
 
 
+def _trim_for_fast_tts(text: str, max_chars: int = 520) -> str:
+    """Trim spoken text at a clean sentence boundary so neural TTS synthesizes in <650ms."""
+    clean = (text or "").strip()
+    if len(clean) <= max_chars:
+        return clean
+    window = clean[:max_chars]
+    last_end = max(window.rfind("."), window.rfind("!"), window.rfind("?"), window.rfind("।"))
+    if last_end >= int(max_chars * 0.45):
+        return window[: last_end + 1].strip()
+    last_space = window.rfind(" ")
+    if last_space >= int(max_chars * 0.5):
+        return window[:last_space].strip() + "."
+    return window.strip()
+
+
 def _clean_text_for_edge_tts(text: str, lang: str = "en") -> str:
-    return humanize_text_for_speech(text, lang)
+    return _trim_for_fast_tts(humanize_text_for_speech(text, lang), max_chars=520)
 
 
 def pick_indian_edge_voice(text: str, lang: str = "en") -> str:
@@ -347,9 +362,9 @@ async def synthesize_edge_tts_b64_async(text: str, lang: str = "en") -> str | No
                     buf.extend(chunk["data"])
             return bytes(buf)
 
-        audio_bytes = await asyncio.wait_for(_synth(voice), timeout=5.0)
+        audio_bytes = await asyncio.wait_for(_synth(voice), timeout=2.8)
         if not audio_bytes and voice != "en-IN-NeerjaExpressiveNeural":
-            audio_bytes = await asyncio.wait_for(_synth("en-IN-NeerjaExpressiveNeural"), timeout=4.5)
+            audio_bytes = await asyncio.wait_for(_synth("en-IN-NeerjaExpressiveNeural"), timeout=2.5)
         if not audio_bytes:
             return None
 

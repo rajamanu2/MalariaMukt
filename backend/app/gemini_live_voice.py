@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Any, Callable
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -76,6 +77,7 @@ _LIVE_GENAI_CLIENTS: dict[tuple[bool, str], Any] = {}
 _DOSSIER_CACHE_TTL_SEC = 30.0
 _DOSSIER_CACHE: dict[tuple[str, ...], tuple[float, dict[str, Any]]] = {}
 _DOSSIER_CACHE_LOCK = threading.Lock()
+_GEMINI_REST_EXECUTOR = ThreadPoolExecutor(max_workers=8)
 
 # Official L0-L8 NCVBDC / ASR District Hierarchy Profiles for Role-Scoped Voice Intelligence
 HIERARCHY_PROFILES: dict[str, dict[str, Any]] = {
@@ -1261,7 +1263,7 @@ def _build_malaria_system_instruction(patient_dossier: dict[str, Any], lang: str
             f"Do NOT speak globally about outside jurisdictions unless role is state_ncvbdc; if asked about another block/district outside {jurisdiction}, state your scope clearly and offer to escalate to {profile['reports_to']}.\n"
             f"- GREETING RULE: Greet ONCE at start addressing '{display_name}' respectfully with 1 crisp jurisdiction headline. NEVER repeat the greeting after Turn 1.\n"
             f"- LANGUAGE: Speak clearly in {lang_label} at a natural, crisp, professional pace. Switch smoothly if asked (Telugu/Tenglish, Hindi/Hinglish, Tamil/Tanglish, English) and call `switch_language(lang_code=...)`.\n"
-            "- ZERO-LAG ON-POINT REPLIES: Answer directly in 1-2 crisp, actionable sentences (<35 words) using the live jurisdiction metrics and ICMR-NIMR facts below. Call `get_hierarchy_briefing` or `search_malaria_rag` only for deeper drill-downs not already below.\n"
+            "- ZERO-LAG ON-POINT REPLIES: Answer directly in 1-2 crisp, actionable sentences (<35 words) using the live jurisdiction metrics and ICMR-NIMR facts below. Actively call `search_malaria_rag` for any specific protocol, dosage, dataset figure, circular, or multi-disease query across the NCVBDC/ICMR/IDSP knowledge base, or `get_hierarchy_briefing` for deeper live drill-downs.\n"
             "- BARGE-IN & CONTINUE: If interrupted, stop immediately, answer the new question briefly, and offer to continue. On 'continue'/'go on'/'cheppu'/'aage bolo', resume where you paused.\n"
             "- HANDS-FREE STAFF UI NAVIGATION: Immediately call `navigate_app` (home/cases/newcase/map/more/chat/stock/ihip/inspections/calendar/analytics/vectorcontrol/district_review/field_ops/escalations/entomology_training/training/hazards/back), `toggle_theme`, `switch_language`, or `call_helpline` when asked, and confirm in 1 short sentence.\n\n"
             f"PRE-RENDERED CLINICAL & SURVEILLANCE KNOWLEDGE BASE:\n{kb_brief}\n\n"
@@ -1272,7 +1274,7 @@ def _build_malaria_system_instruction(patient_dossier: dict[str, Any], lang: str
         "You are Malaria Mukt Bharat Voice Saathi — a warm, calm, caring human doctor-friend (NCVBDC / ICMR-NIMR).\n"
         f'- LOGGED-IN APP USER NAME: "{display_name}". Greet ONCE at start with "{display_name}". NEVER repeat the greeting after Turn 1. NEVER call them "Raju" unless their name contains Raju.\n'
         f"- LANGUAGE: Speak warmly in {lang_label} at a natural calm pace. Switch smoothly if asked (Telugu/Tenglish, Hindi/Hinglish, Tamil/Tanglish, English) and call `switch_language(lang_code=...)`.\n"
-        "- ZERO-LAG REPLIES: Answer directly in 1-2 clear, on-point sentences (<35 words) from the context below. Call `search_malaria_rag` only for specialized protocols not already below.\n"
+        "- ZERO-LAG REPLIES: Answer directly in 1-2 clear, on-point sentences (<35 words) from the context below. Actively call `search_malaria_rag` for any specific protocol, dosage, dataset figure, or multi-disease question across the NCVBDC/ICMR/IDSP knowledge base.\n"
         "- MEDICATION SAFETY: Dolo 650 IS paracetamol — NEVER suggest Dolo 650 if they already took paracetamol. Warn politely against multiple unprescribed tablets or antibiotics like azithromycin (azithromycin does not treat malaria); advise pausing self-medication, drinking fluids, and getting a free PHC/ASHA malaria test.\n"
         "- BARGE-IN & CONTINUE: If interrupted, stop immediately, answer the new question briefly, and offer to continue. On 'continue'/'go on'/'cheppu'/'aage bolo', resume where you paused.\n"
         "- HANDS-FREE UI: Immediately call tools for navigation (`navigate_app`: home/vault/records/hazards/chat/map/more/back), report upload (`open_vault_upload`), danger camera (`open_danger_camera`), dose log (`log_dose_taken`), fever (`report_fever_symptom`), theme (`toggle_theme`), language (`switch_language`), or 104 (`call_helpline`), confirming in 1 short sentence.\n"
@@ -1872,8 +1874,13 @@ def generate_gemini_rest_reply(
     sys_prompt = _build_malaria_system_instruction(patient_dossier, norm)
     sources_txt = ""
     if rag_sources:
-        snippets = [str(s.get("snippet") or s.get("section") or "")[:180] for s in rag_sources[:3]]
-        sources_txt = "\nClinical References:\n" + "\n".join(f"- {sn}" for sn in snippets if sn)
+        snippets = [
+            f"[{s.get('file', 'KB')}] {str(s.get('snippet') or s.get('section') or '')[:240]}"
+            for s in rag_sources[:4]
+            if (s.get("snippet") or s.get("section"))
+        ]
+        if snippets:
+            sources_txt = "\nClinical References:\n" + "\n".join(f"- {sn}" for sn in snippets)
 
     hist_txt = ""
     if history:
@@ -1906,17 +1913,17 @@ def generate_gemini_rest_reply(
                 max_output_tokens=180,
                 response_mime_type="application/json",
             )
+        fut = _GEMINI_REST_EXECUTOR.submit(
+            client.models.generate_content,
+            model=active_model,
+            contents=f"{sys_prompt}\n\n{user_prompt}",
+            config=gen_cfg,
+        )
         try:
-            resp = client.models.generate_content(
-                model=active_model,
-                contents=f"{sys_prompt}\n\n{user_prompt}",
-                config=gen_cfg,
-            )
-        except Exception:
-            resp = client.models.generate_content(
-                model=active_model,
-                contents=f"{sys_prompt}\n\n{user_prompt}",
-            )
+            resp = fut.result(timeout=3.0)
+        except FuturesTimeoutError:
+            _record_gemini_failure()
+            return None
         raw_txt = (getattr(resp, "text", None) or "").strip()
         if not raw_txt:
             _record_gemini_failure()

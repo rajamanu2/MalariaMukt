@@ -352,7 +352,10 @@ export class SovereignVoiceEngine {
 
     if (!blob && clean && opts.fetchTtsBlob) {
       try {
-        blob = await opts.fetchTtsBlob(clean, opts.langCode);
+        blob = await Promise.race<Blob | null>([
+          opts.fetchTtsBlob(clean, opts.langCode),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2200)),
+        ]);
       } catch {
         blob = null;
       }
