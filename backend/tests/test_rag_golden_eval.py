@@ -82,3 +82,32 @@ def test_admin_circular_upload_and_immediate_retrieval():
         if uploaded_file.exists():
             uploaded_file.unlink()
         invalidate_embedding_cache()
+
+
+def test_newly_added_who_ncvbdc_icmr_resources_rag():
+    with TestClient(app) as client:
+        cases = [
+            (
+                "What are the WHO guidelines on RTS,S and R21/Matrix-M malaria vaccines and India's HBHI exit?",
+                "who_malaria_vaccines_rtss_r21_and_hbhi_2024.md",
+            ),
+            (
+                "When is platelet transfusion indicated in Dengue and what is the prophylactic cut-off under ICMR NCVBDC?",
+                "icmr_ncvbdc_dengue_fluid_and_platelet_transfusion_protocol.md",
+            ),
+            (
+                "What is the ICMR DHR treatment for Scrub Typhus and Leptospirosis in monsoon acute undifferentiated fever?",
+                "icmr_dhr_monsoon_auf_scrub_typhus_leptospirosis_typhoid.md",
+            ),
+            (
+                "How does NCVBDC monitor insecticide resistance bioassays and malaria microscopy QA blind cross-checking?",
+                "ncvbdc_entomology_insecticide_resistance_and_microscopy_qa.md",
+            ),
+        ]
+        for q, expected_file in cases:
+            res = client.post("/api/chat", json={"message": q, "top_k": 4})
+            assert res.status_code == 200
+            body = res.json()
+            assert body["intent"] != "off_topic_redirect"
+            cited = {s.get("file", "") for s in body.get("sources", [])}
+            assert expected_file in cited, f"Expected {expected_file}, got {cited}"
