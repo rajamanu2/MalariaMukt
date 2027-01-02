@@ -98,6 +98,8 @@ import com.ncvbdc.malariamukt.ui.components.speciesColor
 import com.ncvbdc.malariamukt.ui.components.speciesShort
 import com.ncvbdc.malariamukt.ui.components.statusColor
 import com.ncvbdc.malariamukt.ui.theme.Brand
+import com.ncvbdc.malariamukt.util.GoogleMapsHelper
+import com.ncvbdc.malariamukt.util.LiveGisWebMapView
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.max
@@ -155,11 +157,12 @@ fun MapScreen(session: AuthSession, onOpenCase: (Int) -> Unit) {
                         }
                     }
                     item {
-                        FociMap(
-                            pins = pins,
-                            alerts = foci.rrtAlerts,
-                            selected = selected,
-                            onSelect = { selected = it },
+                        LiveGisWebMapView(
+                            mapUrl = GoogleMapsHelper.buildGisMapEmbedUrl(
+                                baseUrl = Api.baseUrl,
+                                district = session.scopeDistrict,
+                                species = speciesFilter,
+                            ),
                             modifier = Modifier.padding(16.dp).fillMaxWidth().height(400.dp),
                         )
                     }
@@ -174,7 +177,12 @@ fun MapScreen(session: AuthSession, onOpenCase: (Int) -> Unit) {
                                     IconButton(onClick = { selected = null }) { Icon(Icons.Filled.Close, "Close") }
                                 }
                                 Spacer(Modifier.height(6.dp))
-                                SpeciesBadge(p.species)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    SpeciesBadge(p.species)
+                                    if (p.locationShared) {
+                                        Pill("GPS Live", Brand.Teal, filled = true)
+                                    }
+                                }
                                 if (p.regimenName.isNotBlank()) {
                                     Spacer(Modifier.height(6.dp))
                                     Text(p.regimenName, style = MaterialTheme.typography.bodySmall)
@@ -223,8 +231,7 @@ fun MapScreen(session: AuthSession, onOpenCase: (Int) -> Unit) {
 private fun DirectionsButton(lat: Double, lon: Double) {
     val context = LocalContext.current
     OutlinedButton(onClick = {
-        val uri = android.net.Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$lat,$lon")
-        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
+        GoogleMapsHelper.navigateInGoogleMaps(context, "Malaria Outbreak Pin", lat, lon)
     }) {
         Icon(Icons.Filled.Directions, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Directions")
     }

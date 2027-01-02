@@ -1,10 +1,18 @@
 package com.ncvbdc.malariamukt.ui.more
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,26 +39,40 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.HomeWork
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Biotech
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PestControl
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Vaccines
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -70,18 +92,22 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -89,14 +115,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.ncvbdc.malariamukt.AppViewModel
 import com.ncvbdc.malariamukt.BuildConfig
 import com.ncvbdc.malariamukt.data.Api
 import com.ncvbdc.malariamukt.data.AuthSession
 import com.ncvbdc.malariamukt.data.ChatResponse
+import com.ncvbdc.malariamukt.data.ClientAction
+import com.ncvbdc.malariamukt.data.DiseaseInfo
 import com.ncvbdc.malariamukt.data.IhipSummary
 import com.ncvbdc.malariamukt.data.IntegrationLog
 import com.ncvbdc.malariamukt.data.MalariaCase
+import com.ncvbdc.malariamukt.data.Options
+import com.ncvbdc.malariamukt.data.PrescriptionGuidance
+import com.ncvbdc.malariamukt.data.RiskMetrics
 import com.ncvbdc.malariamukt.data.StockItem
 import com.ncvbdc.malariamukt.i18n.LanguageCatalog
 import com.ncvbdc.malariamukt.i18n.LocalLangCode
@@ -117,11 +149,14 @@ import com.ncvbdc.malariamukt.ui.components.StatCard
 import com.ncvbdc.malariamukt.ui.components.TypingDots
 import com.ncvbdc.malariamukt.ui.components.clean
 import com.ncvbdc.malariamukt.ui.components.rememberResource
+import com.ncvbdc.malariamukt.ui.components.riskColor
 import com.ncvbdc.malariamukt.ui.components.speciesColor
 import com.ncvbdc.malariamukt.ui.components.statusColor
 import com.ncvbdc.malariamukt.ui.login.roleColor
 import com.ncvbdc.malariamukt.ui.theme.Brand
 import com.ncvbdc.malariamukt.util.TextSanitizer
+import com.ncvbdc.malariamukt.util.VoiceAssistantManager
+import com.ncvbdc.malariamukt.util.VoiceState
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -165,6 +200,18 @@ fun MoreScreen(
             }
         }
         if (!session.isCitizen) {
+            item { SectionTitle("ASR Field & Accountability", Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp)) }
+            item {
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ModuleTile("District Review & Microplans", "12-point Sec. 8F review, corrective actions & 5-year trends", Icons.Filled.Assignment, Brand.Navy) { onNavigate(Routes.DISTRICT_REVIEW) }
+                    ModuleTile("Field Ops & Urgent Alerts", "Household fortnightly LLIN register, escalations & cross-notify", Icons.Filled.HomeWork, Brand.Danger) { onNavigate(Routes.FIELD_OPS) }
+                    ModuleTile("Entomology, Indents & Training", "Larval sites, PPE/manpower indents & bilingual EN/TE hub", Icons.Filled.BugReport, Brand.Teal) { onNavigate(Routes.ENTOMOLOGY_TRAINING) }
+                    ModuleTile("9-Point Field Inspection", "Supervisory checklist (0–9 score) & corrective actions", Icons.Filled.FactCheck, Brand.Navy) { onNavigate(Routes.INSPECTIONS) }
+                    ModuleTile("Role Work Calendar", "Daily, Weekly (Friday Dry Day) & Monthly alerts", Icons.Filled.CalendarMonth, Brand.Teal) { onNavigate(Routes.CALENDAR) }
+                    ModuleTile("DMO PHC Ranking & KPIs", "Non-punitive evaluation across 1-3-7, testing & coverage", Icons.Filled.Leaderboard, Brand.Royal) { onNavigate(Routes.ANALYTICS) }
+                    ModuleTile("VC1–VC6 Vector Control", "Breeding sites, IRS, LLIN, larvicide & Friday Dry Day logs", Icons.Filled.PestControl, Brand.IndiaGreen) { onNavigate(Routes.VECTOR_CONTROL) }
+                }
+            }
             item { SectionTitle("Modules", Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp)) }
             item {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -467,23 +514,67 @@ private val suggestions = listOf(
 )
 
 private val citizenSuggestions = listOf(
-    "Summarize my uploaded reports",
-    "What is my current treatment?",
-    "Status of my cleanup reports",
-    "How to prevent mosquito breeding?",
+    "Summarize my reports",
+    "My treatment plan",
+    "Fever guidance",
+    "Prevention tips",
+)
+
+private val quickPromptChips = listOf(
+    "Summarize my reports",
+    "My treatment plan",
+    "Fever guidance",
+    "Prevention tips",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(session: AuthSession, onBack: (() -> Unit)?) {
+fun ChatScreen(
+    session: AuthSession,
+    langCode: String = "en",
+    initialDocId: Int? = null,
+    onExecuteAction: (ClientAction) -> Unit = {},
+    onBack: (() -> Unit)?,
+) {
+    val context = LocalContext.current
     val messages = remember { mutableStateListOf<ChatMsg>() }
     var input by remember { mutableStateOf("") }
     var thinking by remember { mutableStateOf(false) }
+    var lastAutoDocId by remember { mutableStateOf<Int?>(null) }
+    var selectedDisease by remember { mutableStateOf<String?>(null) }
+    var diseaseCatalog by remember { mutableStateOf<List<DiseaseInfo>>(emptyList()) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val activeSuggestions = if (session.isCitizen) citizenSuggestions else suggestions
+    val activeSuggestions = remember(selectedDisease, session.isCitizen) {
+        if (selectedDisease != null) {
+            listOf(
+                "Symptoms and warning signs of $selectedDisease?",
+                "Diagnostic test for $selectedDisease?",
+                "ICMR / NCVBDC treatment protocol for $selectedDisease?",
+                "Prevention and vector control for $selectedDisease?",
+            )
+        } else if (session.isCitizen) citizenSuggestions else suggestions
+    }
+    val activeQuickPrompts = remember(selectedDisease) {
+        if (selectedDisease != null) {
+            listOf(
+                "$selectedDisease treatment",
+                "$selectedDisease danger signs",
+                "$selectedDisease lab test",
+                "$selectedDisease prevention",
+            )
+        } else quickPromptChips
+    }
+    val currentLang by rememberUpdatedState(langCode)
+    val actionHandler by rememberUpdatedState(onExecuteAction)
 
-    fun send(text: String) {
+    LaunchedEffect(Unit) {
+        diseaseCatalog = runCatching { Api.listDiseases().diseases }.getOrDefault(emptyList())
+    }
+
+    lateinit var voiceManager: VoiceAssistantManager
+
+    fun send(text: String, docId: Int? = null, speakReply: Boolean = false) {
         val q = text.trim()
         if (q.isEmpty() || thinking) return
         messages.add(ChatMsg(true, q))
@@ -495,12 +586,104 @@ fun ChatScreen(session: AuthSession, onBack: (() -> Unit)?) {
                     message = q,
                     abhaId = if (session.isCitizen) session.identifier else null,
                     patientName = if (session.isCitizen) session.userName else null,
+                    docId = docId,
+                    langCode = currentLang,
+                    role = session.role,
+                    currentScreen = "chat",
+                    disease = selectedDisease,
                 )
                 messages.add(ChatMsg(false, r.answer, r))
+                r.clientAction?.let { actionHandler(it) }
+                if (speakReply) {
+                    val replyLang = r.langCode.ifBlank { currentLang }
+                    val toSpeak = TextSanitizer.cleanUserText(r.spokenText.ifBlank { r.answer })
+                    val wavBytes = Api.voiceTts(toSpeak, replyLang)
+                    if (wavBytes != null) {
+                        voiceManager.playWavBytes(wavBytes, toSpeak, replyLang)
+                    } else {
+                        voiceManager.speak(toSpeak, replyLang)
+                    }
+                } else {
+                    voiceManager.markIdle()
+                }
             } catch (e: Exception) {
-                messages.add(ChatMsg(false, e.message ?: "Something went wrong", error = true))
+                val err = e.message ?: "Something went wrong"
+                messages.add(ChatMsg(false, err, error = true))
+                voiceManager.markIdle(err)
             }
             thinking = false
+        }
+    }
+
+    voiceManager = remember {
+        VoiceAssistantManager(
+            context = context,
+            onFinalTranscript = { transcript, _ ->
+                send(transcript, docId = initialDocId, speakReply = true)
+            },
+            onAudioRecorded = { wavBytes, spokenLang ->
+                scope.launch {
+                    thinking = true
+                    try {
+                        val r = Api.voiceAudioCommand(
+                            audioBytes = wavBytes,
+                            lang = spokenLang,
+                            patientId = if (session.isCitizen) session.identifier else null,
+                            role = session.role,
+                            currentScreen = "chat",
+                        )
+                        val userText = r.transcript?.takeIf { it.isNotBlank() } ?: "Voice message"
+                        messages.add(ChatMsg(true, userText))
+                        messages.add(ChatMsg(false, r.answer, r))
+                        r.clientAction?.let { actionHandler(it) }
+                        val toSpeak = TextSanitizer.cleanUserText(r.spokenText.ifBlank { r.answer })
+                        voiceManager.playWavOrSpeak(r.ttsAudioB64, toSpeak, r.langCode.ifBlank { spokenLang })
+                    } catch (e: Exception) {
+                        val err = e.message ?: "Unable to process voice audio."
+                        messages.add(ChatMsg(false, err, error = true))
+                        voiceManager.markIdle(err)
+                    }
+                    thinking = false
+                }
+            },
+        )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { voiceManager.release() }
+    }
+
+    val voiceState by voiceManager.state.collectAsState()
+    val partialTranscript by voiceManager.partialTranscript.collectAsState()
+    val voiceError by voiceManager.errorMessage.collectAsState()
+    val isAudioFallback by voiceManager.isAudioFallbackMode.collectAsState()
+
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            voiceManager.startListening(currentLang)
+        } else {
+            voiceManager.markIdle("Microphone permission is required for voice chat.")
+        }
+    }
+
+    fun triggerMicOrBargeIn() {
+        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        when (voiceState) {
+            VoiceState.SPEAKING -> voiceManager.bargeIn(currentLang)
+            VoiceState.LISTENING -> if (isAudioFallback) voiceManager.stopRecordingAndTranscribe() else voiceManager.stopListening()
+            VoiceState.PROCESSING -> Unit
+            VoiceState.IDLE -> voiceManager.startListening(currentLang)
+        }
+    }
+
+    LaunchedEffect(initialDocId) {
+        if (initialDocId != null && initialDocId != lastAutoDocId) {
+            lastAutoDocId = initialDocId
+            send("Analyze my selected report", docId = initialDocId, speakReply = false)
         }
     }
 
@@ -536,6 +719,43 @@ fun ChatScreen(session: AuthSession, onBack: (() -> Unit)?) {
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
+            // Disease / Syndrome Selector chip bar (NCVBDC + IDSP)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedDisease == null,
+                        onClick = { selectedDisease = null },
+                        label = { Text("All Diseases") },
+                    )
+                }
+                items(Options.diseases) { dis ->
+                    FilterChip(
+                        selected = selectedDisease == dis,
+                        onClick = { selectedDisease = if (selectedDisease == dis) null else dis },
+                        label = { Text(dis, maxLines = 1) },
+                    )
+                }
+            }
+            val selectedInfo = remember(selectedDisease, diseaseCatalog) {
+                selectedDisease?.let { sel -> diseaseCatalog.firstOrNull { it.name.equals(sel, ignoreCase = true) } }
+            }
+            if (selectedInfo != null) {
+                AppCard(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(selectedInfo.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Pill(selectedInfo.program.ifBlank { selectedInfo.category }, Brand.Teal, filled = true)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    InfoRow("Vector", selectedInfo.vector)
+                    InfoRow("Test", selectedInfo.diagnosticTest)
+                    InfoRow("Treatment", selectedInfo.primaryTreatment)
+                    InfoRow("Danger signs", selectedInfo.dangerSigns)
+                }
+            }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
                     if (messages.isEmpty()) {
@@ -549,7 +769,54 @@ fun ChatScreen(session: AuthSession, onBack: (() -> Unit)?) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
-                            Spacer(Modifier.height(16.dp))
+                            Spacer(Modifier.height(14.dp))
+                            if (selectedDisease == null && diseaseCatalog.isNotEmpty()) {
+                                Text(
+                                    "NCVBDC & IDSP Quick Clinical Guides (${diseaseCatalog.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                )
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                                ) {
+                                    items(diseaseCatalog, key = { it.code.ifBlank { it.name } }) { info ->
+                                        AppCard(
+                                            modifier = Modifier.width(240.dp),
+                                            onClick = { selectedDisease = info.name },
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    info.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Pill(info.program.ifBlank { info.category }, Brand.Teal)
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                "Test: ${info.diagnosticTest}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                "Tx: ${info.primaryTreatment}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 2,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             activeSuggestions.forEach { s ->
                                 SuggestionChip(onClick = { send(s) }, label = { Text(s) }, modifier = Modifier.padding(vertical = 2.dp))
                             }
@@ -563,25 +830,139 @@ fun ChatScreen(session: AuthSession, onBack: (() -> Unit)?) {
                     }
                 }
             }
-            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp, shadowElevation = 6.dp) {
-                Row(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        placeholder = { Text(LocalStrings.current.askQuestionHint) },
-                        shape = RoundedCornerShape(26.dp),
-                        maxLines = 4,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { send(input) }),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = { send(input) },
-                        enabled = input.isNotBlank() && !thinking,
-                        modifier = Modifier.size(52.dp).clip(CircleShape).background(if (input.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant),
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 4.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            ) {
+                Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    // Quick-prompt chips above the modern glass composer
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = if (input.isNotBlank()) Color.White else MaterialTheme.colorScheme.outline)
+                        items(activeQuickPrompts) { prompt ->
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                                modifier = Modifier.clickable(enabled = !thinking) { send(prompt) },
+                            ) {
+                                Text(
+                                    prompt,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // Live Voice + Barge-In status strip
+                    AnimatedVisibility(visible = voiceState != VoiceState.IDLE || !voiceError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = when (voiceState) {
+                                VoiceState.SPEAKING -> Brand.Teal.copy(alpha = 0.12f)
+                                VoiceState.LISTENING -> Brand.Danger.copy(alpha = 0.10f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    when (voiceState) {
+                                        VoiceState.SPEAKING -> Icons.Filled.VolumeUp
+                                        VoiceState.LISTENING -> Icons.Filled.GraphicEq
+                                        else -> Icons.Filled.Mic
+                                    },
+                                    null,
+                                    tint = if (voiceState == VoiceState.SPEAKING) Brand.Teal else Brand.Danger,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    when {
+                                        voiceState == VoiceState.LISTENING && partialTranscript.isNotBlank() -> partialTranscript
+                                        voiceState == VoiceState.LISTENING -> "Listening in ${LanguageCatalog.find(langCode).nativeName}…"
+                                        voiceState == VoiceState.PROCESSING -> "Processing voice query…"
+                                        voiceState == VoiceState.SPEAKING -> "Speaking response…"
+                                        !voiceError.isNullOrBlank() -> voiceError ?: ""
+                                        else -> ""
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2,
+                                )
+                                if (voiceState == VoiceState.SPEAKING) {
+                                    Button(
+                                        onClick = { voiceManager.bargeIn(currentLang) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Brand.Danger),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Mic, null, Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Stop & Speak", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                } else if (voiceState == VoiceState.LISTENING) {
+                                    TextButton(onClick = { voiceManager.stopListening() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                        Text("Cancel", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Typing + Voice Input Bar side by side
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = ::triggerMicOrBargeIn,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when (voiceState) {
+                                        VoiceState.LISTENING -> Brand.Danger
+                                        VoiceState.SPEAKING -> Brand.Teal
+                                        else -> Brand.Royal.copy(alpha = 0.14f)
+                                    }
+                                ),
+                        ) {
+                            Icon(
+                                when (voiceState) {
+                                    VoiceState.LISTENING -> Icons.Filled.Stop
+                                    VoiceState.SPEAKING -> Icons.Filled.VolumeUp
+                                    else -> Icons.Filled.Mic
+                                },
+                                contentDescription = if (voiceState == VoiceState.SPEAKING) "Stop & Speak" else "Voice input",
+                                tint = if (voiceState == VoiceState.LISTENING || voiceState == VoiceState.SPEAKING) Color.White else Brand.Royal,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedTextField(
+                            value = input,
+                            onValueChange = { input = it },
+                            placeholder = { Text(LocalStrings.current.askQuestionHint) },
+                            shape = RoundedCornerShape(26.dp),
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { send(input) }),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        IconButton(
+                            onClick = { send(input) },
+                            enabled = input.isNotBlank() && !thinking,
+                            modifier = Modifier.size(48.dp).clip(CircleShape).background(if (input.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = if (input.isNotBlank()) Color.White else MaterialTheme.colorScheme.outline)
+                        }
                     }
                 }
             }
@@ -589,7 +970,7 @@ fun ChatScreen(session: AuthSession, onBack: (() -> Unit)?) {
     }
 }
 
-/** Renders **bold** segments from the RAG answer. */
+/** Renders **bold** segments from the answer. */
 private fun richText(text: String) = buildAnnotatedString {
     val parts = text.replace("### ", "").replace("## ", "").split("**")
     parts.forEachIndexed { i, part ->
@@ -597,45 +978,165 @@ private fun richText(text: String) = buildAnnotatedString {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatBubble(m: ChatMsg) {
     var showSources by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.fromUser) Arrangement.End else Arrangement.Start) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (m.fromUser) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Top,
+    ) {
+        if (!m.fromUser) {
+            IconBadge(Icons.Filled.SmartToy, Brand.Mixed, 28)
+            Spacer(Modifier.width(8.dp))
+        }
         Surface(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = if (m.fromUser) 20.dp else 6.dp, bottomEnd = if (m.fromUser) 6.dp else 20.dp),
+            shape = RoundedCornerShape(
+                topStart = if (m.fromUser) 20.dp else 6.dp,
+                topEnd = if (m.fromUser) 6.dp else 20.dp,
+                bottomStart = 20.dp,
+                bottomEnd = 20.dp,
+            ),
             color = when {
                 m.fromUser -> MaterialTheme.colorScheme.primary
                 m.error -> MaterialTheme.colorScheme.errorContainer
                 else -> MaterialTheme.colorScheme.surface
             },
-            shadowElevation = if (m.fromUser) 0.dp else 1.dp,
-            modifier = Modifier.widthIn(max = 320.dp),
+            border = if (m.fromUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            shadowElevation = if (m.fromUser) 0.dp else 2.dp,
+            modifier = Modifier.widthIn(max = 310.dp),
         ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     if (m.fromUser) buildAnnotatedString { append(m.text) } else richText(TextSanitizer.cleanUserText(m.text)),
                     color = if (m.fromUser) Color.White else MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        lineHeight = MaterialTheme.typography.bodyMedium.fontSize * 1.45f,
+                    ),
                 )
                 val r = m.response
-                if (r != null && r.sources.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    TextButton(onClick = { showSources = !showSources }, contentPadding = PaddingValues(0.dp)) {
-                        Text("${r.sources.size} sources", style = MaterialTheme.typography.labelMedium)
-                        Icon(if (showSources) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(18.dp))
+                if (r != null && !m.fromUser) {
+                    val rm = r.riskMetrics
+                    if (rm != null && rm.speciesStatus != "Not Applicable") {
+                        RiskMetricsBubbleCard(rm)
                     }
-                    if (showSources) {
-                        r.sources.forEach { s ->
-                            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(vertical = 3.dp)) {
-                                Column(Modifier.padding(8.dp)) {
-                                    Text(TextSanitizer.friendlySourceTitle(s.folder, s.file, s.section), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                    if (s.section.isNotBlank() && !s.folder.startsWith("patient/")) Text(s.section, style = MaterialTheme.typography.labelSmall)
-                                    Text(s.snippet, style = MaterialTheme.typography.bodySmall, maxLines = 3, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val rx = r.prescription
+                    if (rx != null && rx.applicable) {
+                        PrescriptionBubbleCard(rx)
+                    }
+                    if (r.sources.isNotEmpty()) {
+                        val cleanTitles = remember(r.sources) {
+                            r.sources
+                                .map { TextSanitizer.friendlySourceTitle(it.folder, it.file, it.section) }
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Brand.Teal.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, Brand.Teal.copy(alpha = 0.25f)),
+                            modifier = Modifier.clickable { showSources = !showSources },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.Filled.VerifiedUser, null, tint = Brand.Teal, modifier = Modifier.size(14.dp))
+                                Text(
+                                    "Verified by ICMR-NIMR & NCVBDC Guidelines",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Brand.Teal,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Icon(
+                                    if (showSources) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    null,
+                                    tint = Brand.Teal,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        if (showSources && cleanTitles.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                cleanTitles.forEach { title ->
+                                    Text(
+                                        "• $title",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RiskMetricsBubbleCard(rm: RiskMetrics) {
+    val color = riskColor(rm.riskLevel)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = color.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Pill("Risk: ${rm.riskLevel}", color, filled = true)
+                if (rm.speciesStatus.isNotBlank()) Pill("Species: ${rm.speciesStatus}", Brand.Navy)
+                if (rm.urgency.isNotBlank()) Pill("Next Steps: ${rm.urgency}", Brand.Info)
+            }
+            if (rm.biomarkers.isNotEmpty()) {
+                Text("Biomarkers: ${rm.biomarkers.joinToString(", ")}", style = MaterialTheme.typography.labelSmall)
+            }
+            if (rm.redFlags.isNotEmpty()) {
+                rm.redFlags.forEach { rf ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Warning, null, tint = Brand.Danger, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(rf, style = MaterialTheme.typography.labelSmall, color = Brand.Danger)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrescriptionBubbleCard(rx: PrescriptionGuidance) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Brand.Teal.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, Brand.Teal.copy(alpha = 0.40f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Medication, null, tint = Brand.Teal, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Prescription Guidance", style = MaterialTheme.typography.labelMedium, color = Brand.Teal, fontWeight = FontWeight.Bold)
+            }
+            if (rx.regimen.isNotBlank()) {
+                Text(rx.regimen, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            }
+            if (rx.dosageSummary.isNotBlank()) {
+                Text(rx.dosageSummary, style = MaterialTheme.typography.bodySmall)
+            }
+            rx.safetyChecks.forEach { chk ->
+                Text("• $chk", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

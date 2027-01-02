@@ -6,6 +6,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   FileCheck2,
@@ -26,6 +28,7 @@ import {
   cleanUserText,
   HazardReport,
   PatientDossier,
+  VaultAnalysisDetail,
   VaultDocument,
 } from "../api";
 
@@ -49,8 +52,30 @@ const HAZARD_TYPES = [
 ];
 const SEVERITIES = ["Low", "Medium", "High", "Critical"];
 
-export function CitizenPortalView({ session }: { session: AuthSession }) {
-  const [tab, setTab] = useState<CitizenTab>("overview");
+export function CitizenPortalView({
+  session,
+  activeTab,
+  onTabChange,
+  onAnalyzeInAi,
+}: {
+  session: AuthSession;
+  activeTab?: CitizenTab;
+  onTabChange?: (t: CitizenTab) => void;
+  onAnalyzeInAi?: (docId: number, docTitle: string) => void;
+  langCode?: string;
+}) {
+  const [tabState, setTabState] = useState<CitizenTab>(activeTab ?? "overview");
+  const tab = activeTab ?? tabState;
+  const setTab = (next: CitizenTab) => {
+    setTabState(next);
+    onTabChange?.(next);
+  };
+
+  useEffect(() => {
+    if (activeTab) {
+      setTabState(activeTab);
+    }
+  }, [activeTab]);
   const [dossier, setDossier] = useState<PatientDossier | null>(null);
   const [loading, setLoading] = useState(true);
   const [updatingConsent, setUpdatingConsent] = useState(false);
@@ -68,6 +93,11 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
   const [uploadNotes, setUploadNotes] = useState("");
   const [vaultStatus, setVaultStatus] = useState("");
   const [invalidWarningDoc, setInvalidWarningDoc] = useState<VaultDocument | null>(null);
+  const [selectedDocKey, setSelectedDocKey] = useState<string | null>(null);
+  const [expandedAnalysisKey, setExpandedAnalysisKey] = useState<string | null>(null);
+  const [analysisByDoc, setAnalysisByDoc] = useState<Record<number, VaultAnalysisDetail>>({});
+  const [analysisLoadingId, setAnalysisLoadingId] = useState<number | null>(null);
+  const [analysisErrorByDoc, setAnalysisErrorByDoc] = useState<Record<number, string>>({});
 
   // Report Danger state
   const [hazardMode, setHazardMode] = useState<"new" | "list">("new");
@@ -80,6 +110,9 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
   const [lat, setLat] = useState<number | null>(null);
   const [lon, setLon] = useState<number | null>(null);
   const [gpsStatus, setGpsStatus] = useState("Tap 'Use Live GPS' to attach exact location");
+  const [patientLocShared, setPatientLocShared] = useState(false);
+  const [patientLocCoords, setPatientLocCoords] = useState<string>("");
+  const [patientLocBusy, setPatientLocBusy] = useState(false);
   const [hazardPhoto, setHazardPhoto] = useState<File | null>(null);
   const [hazardPhotoPreview, setHazardPhotoPreview] = useState<string>("");
   const [hazardBusy, setHazardBusy] = useState(false);
@@ -96,6 +129,13 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
       if (rows.length > 0) {
         const d = await api.getDossier(rows[0].id);
         setDossier(d);
+      }
+      const locState = await api.getPatientLocation(session.identifier);
+      if (locState.found) {
+        setPatientLocShared(locState.location_shared);
+        if (locState.latitude !== null && locState.longitude !== null) {
+          setPatientLocCoords(`${locState.latitude.toFixed(4)}, ${locState.longitude.toFixed(4)}`);
+        }
       }
     } catch {
       // Keep portal usable for Vault & Danger reporting even if no case exists
@@ -209,6 +249,36 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
     }
   };
 
+  const handleToggleDetailedAnalysis = async (doc: VaultDocument) => {
+    const key = `${doc.source}_${doc.id}`;
+    setSelectedDocKey(key);
+    if (expandedAnalysisKey === key) {
+      setExpandedAnalysisKey(null);
+      return;
+    }
+    setExpandedAnalysisKey(key);
+    if (doc.source !== "vault" || analysisByDoc[doc.id]) {
+      return;
+    }
+    setAnalysisLoadingId(doc.id);
+    setAnalysisErrorByDoc((prev) => {
+      const next = { ...prev };
+      delete next[doc.id];
+      return next;
+    });
+    try {
+      const detail = await api.getVaultAnalysis(doc.id);
+      setAnalysisByDoc((prev) => ({ ...prev, [doc.id]: detail }));
+    } catch (err) {
+      setAnalysisErrorByDoc((prev) => ({
+        ...prev,
+        [doc.id]: err instanceof Error ? err.message : "Could not load detailed analysis.",
+      }));
+    } finally {
+      setAnalysisLoadingId((prev) => (prev === doc.id ? null : prev));
+    }
+  };
+
   const requestLiveGps = () => {
     if (!navigator.geolocation) {
       setGpsStatus("Browser GPS unavailable — using ASR default location (18.0840, 82.6630)");
@@ -228,6 +298,35 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
+  };
+
+  const togglePatientLocation = async (enable: boolean) => {
+    setPatientLocBusy(true);
+    const sendUpdate = async (coords?: { latitude: number; longitude: number }) => {
+      try {
+        const res = await api.updatePatientLocation({
+          abha_id: session.identifier,
+          latitude: coords?.latitude ?? null,
+          longitude: coords?.longitude ?? null,
+          enabled: enable,
+        });
+        setPatientLocShared(res.location_shared);
+        if (res.latitude !== null && res.longitude !== null) {
+          setPatientLocCoords(`${res.latitude.toFixed(4)}, ${res.longitude.toFixed(4)}`);
+        }
+      } finally {
+        setPatientLocBusy(false);
+      }
+    };
+    if (enable && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => { void sendUpdate({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }); },
+        () => { void sendUpdate(); },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    } else {
+      await sendUpdate();
+    }
   };
 
   const handleSubmitHazard = async (e: React.FormEvent) => {
@@ -274,10 +373,10 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
   const completedSteps = dossier?.care_plan.filter((s) => s.completed).length ?? 0;
 
   return (
-    <div className="space-y-5">
-      {/* Citizen Sub-Navigation Tabs (synced with Android) */}
-      <div className="gov-card flex flex-wrap items-center justify-between gap-3 rounded border border-[#D0D7E2] bg-white p-3 shadow-sm">
-        <div className="flex flex-wrap gap-2">
+    <div className="space-y-5 pb-24 md:pb-6">
+      {/* Citizen Header Strip */}
+      <div className="gov-card flex flex-wrap items-center justify-between gap-3 rounded border border-[#D0D7E2] bg-white px-4 py-2.5 shadow-sm">
+        <div className="hidden flex-wrap gap-2 md:flex">
           {[
             { id: "overview" as const, label: "Health Card & Treatment", icon: FileCheck2 },
             { id: "vault" as const, label: `Health Vault (${vaultDocs.length})`, icon: FolderOpen },
@@ -290,9 +389,9 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded px-3.5 py-2 text-xs font-bold transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-all ${
                   active
-                    ? "bg-[#1B3A6B] text-white"
+                    ? "bg-[#1B3A6B] text-white shadow-sm"
                     : "border border-[#CBD5E1] bg-[#F8FAFC] text-[#1B3A6B] hover:border-[#F7931E]"
                 }`}
               >
@@ -307,9 +406,82 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
         </div>
       </div>
 
+      {/* Apple Liquid Glass Floating Dock (Citizen) */}
+      <nav
+        aria-label="Citizen Bottom Dock"
+        className="apple-glass-dock fixed bottom-3 left-1/2 z-[1200] flex w-[min(94vw,400px)] -translate-x-1/2 items-end justify-around rounded-[28px] px-3 py-2 md:hidden"
+      >
+        {[
+          { id: "overview" as const, label: "Home", icon: FileCheck2, grad: "from-[#3B82F6] to-[#1B3A6B]" },
+          { id: "vault" as const, label: `Vault (${vaultDocs.length})`, icon: FolderOpen, grad: "from-[#14B8A6] to-[#0F766E]" },
+          { id: "hazard" as const, label: `Report (${myHazards.length})`, icon: AlertTriangle, grad: "from-[#FB923C] to-[#DC2626]" },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setTab(item.id);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className={`flex flex-1 flex-col items-center gap-1 transition-transform duration-200 ${
+                active ? "-translate-y-1 scale-105" : "opacity-80 hover:opacity-100"
+              }`}
+            >
+              <span
+                className={`apple-squircle flex h-10 w-10 items-center justify-center shadow-sm transition-all ${
+                  active
+                    ? `apple-squircle-active bg-gradient-to-br ${item.grad} text-white ring-1 ring-white/60 shadow-md`
+                    : "border border-[#CBD5E1]/70 bg-white/60 text-[#1B3A6B]"
+                }`}
+              >
+                <Icon className="h-5 w-5" />
+              </span>
+              <span className={`text-[10px] leading-none ${active ? "font-bold text-[#1B3A6B]" : "font-medium text-[#475569]"}`}>
+                {item.label}
+              </span>
+              <span
+                className={`h-[3px] w-3.5 rounded-full bg-gradient-to-r ${item.grad} transition-opacity ${
+                  active ? "opacity-100" : "opacity-0"
+                }`}
+              />
+            </button>
+          );
+        })}
+      </nav>
+
       {/* TAB 1: Overview & Treatment */}
       {tab === "overview" && (
         <>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D0D7E2] bg-white p-4 shadow-sm">
+            <div className="flex items-center gap-3">
+              <div className={`flex h-10 w-10 items-center justify-center rounded-full ${patientLocShared ? "bg-teal-100 text-teal-700" : "bg-blue-50 text-[#1B3A6B]"}`}>
+                <MapPin className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-[#1B3A6B]">Share My Live Location (GPS)</div>
+                <div className="text-xs text-[#475569]">
+                  {patientLocShared
+                    ? `Active on ASHA & DMHO Outbreak Map${patientLocCoords ? ` (${patientLocCoords})` : ""}`
+                    : "Allow ASHA & PHC teams to see your location for faster care."}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={patientLocBusy}
+                onClick={() => void togglePatientLocation(!patientLocShared)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold text-white transition ${
+                  patientLocShared ? "bg-teal-600 hover:bg-teal-700" : "bg-[#1B3A6B] hover:bg-[#142C52]"
+                }`}
+              >
+                {patientLocBusy ? "Updating..." : patientLocShared ? "GPS Live (Disable)" : "Enable Live GPS"}
+              </button>
+            </div>
+          </div>
           {loading ? (
             <div className="gov-card rounded border border-[#D0D7E2] bg-white p-6 text-xs text-[#5A6B85]">
               Loading your ABHA Malaria Health Record...
@@ -384,7 +556,7 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
               {/* Care Plan & Uploaded Reports */}
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
                 <section className="gov-card rounded border border-[#D0D7E2] bg-white p-5 shadow-sm">
-                  <div className="mb-3 flex items-center justify-between border-b border-[#EEF1F5] pb-2">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF1F5] pb-2">
                     <div className="flex items-center gap-2 font-bold text-[#1B3A6B]">
                       <Pill className="h-4 w-4" />
                       <h3>
@@ -426,7 +598,7 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
                         {dossier.reports.map((r) => (
                           <div
                             key={r.id}
-                            className="flex items-center justify-between gap-2 rounded border border-[#E2E8F0] bg-[#F8FAFC] p-3"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#E2E8F0] bg-[#F8FAFC] p-3"
                           >
                             <div>
                               <div className="font-bold text-[#0F172A]">
@@ -743,10 +915,30 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
                       ? "bg-[#FEF3C7] text-[#92400E]"
                       : "bg-[#DCFCE7] text-[#15803D]";
 
+                const cardKey = `${doc.source}_${doc.id}`;
+                const isSelected = selectedDocKey === cardKey;
+                const isExpanded = expandedAnalysisKey === cardKey;
+                const detail = doc.source === "vault" ? analysisByDoc[doc.id] : undefined;
+                const detailLoading = doc.source === "vault" && analysisLoadingId === doc.id;
+                const detailError = doc.source === "vault" ? analysisErrorByDoc[doc.id] : undefined;
+
                 return (
                   <div
-                    key={`${doc.source}_${doc.id}`}
-                    className="gov-card flex flex-col justify-between rounded border border-[#D0D7E2] bg-white p-4 shadow-sm"
+                    key={cardKey}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedDocKey(cardKey)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedDocKey(cardKey);
+                      }
+                    }}
+                    className={`gov-card flex cursor-pointer flex-col justify-between rounded border p-4 shadow-sm transition-all ${
+                      isSelected
+                        ? "border-[#1B3A6B] bg-[#FFFDF7] ring-2 ring-[#F7931E]"
+                        : "border-[#D0D7E2] bg-white hover:border-[#94A3B8]"
+                    }`}
                   >
                     <div>
                       <div className="flex items-start gap-3">
@@ -797,25 +989,190 @@ export function CitizenPortalView({ session }: { session: AuthSession }) {
                       )}
                     </div>
 
-                    <div className="mt-3 flex items-center justify-between border-t border-[#EEF1F5] pt-2.5 text-xs">
-                      <a
-                        href={doc.file_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-bold text-[#1B3A6B] hover:underline"
-                      >
-                        <Download className="h-3.5 w-3.5" /> View / Download
-                      </a>
-                      {doc.source === "vault" && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF1F5] pt-2.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => handleDeleteVaultDoc(doc.id)}
-                          className="inline-flex items-center gap-1 font-bold text-[#C62828] hover:underline"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleToggleDetailedAnalysis(doc);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                            isExpanded
+                              ? "bg-[#1B3A6B] text-white"
+                              : "border border-[#1B3A6B] bg-[#F4F7FB] text-[#1B3A6B] hover:bg-[#E8EEF7]"
+                          }`}
                         >
-                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                          <Sparkles className="h-3 w-3" />
+                          Detailed AI Analysis
+                          {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                         </button>
-                      )}
+                        {onAnalyzeInAi && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedDocKey(cardKey);
+                              onAnalyzeInAi(doc.id, doc.title);
+                            }}
+                            className="inline-flex items-center gap-1 rounded bg-[#138808] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#0F6B06]"
+                          >
+                            <Sparkles className="h-3 w-3" /> Analyze in AI Assistant
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <a
+                          href={doc.file_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 font-bold text-[#1B3A6B] hover:underline"
+                        >
+                          <Download className="h-3.5 w-3.5" /> View / Download
+                        </a>
+                        {doc.source === "vault" && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteVaultDoc(doc.id);
+                            }}
+                            className="inline-flex items-center gap-1 font-bold text-[#C62828] hover:underline"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Delete
+                          </button>
+                        )}
+                      </div>
                     </div>
+
+                    {isExpanded && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-3 space-y-2.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-3 text-xs"
+                      >
+                        {detailLoading ? (
+                          <div className="text-[#475569]">Analyzing report metrics &amp; ICMR guidance...</div>
+                        ) : detailError ? (
+                          <div className="text-[#B91C1C]">{detailError}</div>
+                        ) : detail ? (
+                          <>
+                            {/* Risk Metrics Pill + Urgency */}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                    detail.risk_metrics.risk_level === "Critical" ||
+                                    detail.risk_metrics.risk_level === "High" ||
+                                    detail.risk_metrics.risk_level === "Invalid"
+                                      ? "bg-[#FEE2E2] text-[#B91C1C]"
+                                      : detail.risk_metrics.risk_level === "Moderate"
+                                        ? "bg-[#FEF3C7] text-[#92400E]"
+                                        : "bg-[#DCFCE7] text-[#15803D]"
+                                  }`}
+                                >
+                                  Risk: {detail.risk_metrics.risk_level}
+                                </span>
+                                {detail.risk_metrics.species_status && (
+                                  <span className="rounded-full bg-[#E8EEF7] px-2.5 py-0.5 text-[11px] font-bold text-[#1B3A6B]">
+                                    {detail.risk_metrics.species_status}
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`rounded px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                                  detail.risk_metrics.urgency === "Emergency"
+                                    ? "bg-[#C62828] text-white"
+                                    : detail.risk_metrics.urgency === "Urgent"
+                                      ? "bg-[#F7931E] text-white"
+                                      : "bg-[#E2E8F0] text-[#334155]"
+                                }`}
+                              >
+                                {detail.risk_metrics.urgency}
+                              </span>
+                            </div>
+
+                            {detail.summary && (
+                              <p className="text-[#1E293B]">{cleanUserText(detail.summary)}</p>
+                            )}
+
+                            {/* Biomarkers */}
+                            {detail.risk_metrics.biomarkers.length > 0 && (
+                              <div>
+                                <div className="mb-1 text-[10px] font-bold uppercase tracking-wide text-[#475569]">
+                                  Biomarkers
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {detail.risk_metrics.biomarkers.map((b, idx) => (
+                                    <span
+                                      key={idx}
+                                      className="rounded border border-[#CBD5E1] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#0F172A]"
+                                    >
+                                      {b}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Red Flags */}
+                            {detail.risk_metrics.red_flags.length > 0 && (
+                              <div className="rounded border-l-4 border-[#C62828] bg-[#FEF2F2] p-2 text-[#7F1D1D]">
+                                <div className="font-bold">Red Flags</div>
+                                <ul className="mt-0.5 list-disc pl-4">
+                                  {detail.risk_metrics.red_flags.map((rf, idx) => (
+                                    <li key={idx}>{rf}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {/* Distinctive Prescription Card (ONLY when applicable === true) */}
+                            {detail.prescription.applicable && (
+                              <div className="rounded-lg border-2 border-[#138808] bg-[#F0FDF4] p-2.5 text-[#14532D]">
+                                <div className="flex items-center gap-1.5 font-extrabold text-[#138808]">
+                                  <Pill className="h-4 w-4" />
+                                  <span>ICMR Prescription Guidance</span>
+                                </div>
+                                <div className="mt-1 font-bold">{detail.prescription.regimen}</div>
+                                {detail.prescription.dosage_summary && (
+                                  <p className="mt-0.5 text-[11px]">{detail.prescription.dosage_summary}</p>
+                                )}
+                                {detail.prescription.safety_checks.length > 0 && (
+                                  <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11px]">
+                                    {detail.prescription.safety_checks.map((sc, idx) => (
+                                      <li key={idx}>{sc}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            )}
+
+                            {/* What should be done checklist */}
+                            {detail.what_should_be_done.length > 0 && (
+                              <div>
+                                <div className="mb-1 text-[10px] font-bold uppercase tracking-wide text-[#1B3A6B]">
+                                  What Should Be Done
+                                </div>
+                                <ul className="space-y-1">
+                                  {detail.what_should_be_done.map((step, idx) => (
+                                    <li key={idx} className="flex items-start gap-1.5 text-[11px] text-[#1E293B]">
+                                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#138808]" />
+                                      <span>{cleanUserText(step)}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <div className="space-y-1 text-[#334155]">
+                            <div className="font-bold">Summary</div>
+                            <p>{cleanUserText(doc.ai_summary || doc.notes || "Clinical report attached to your case.")}</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

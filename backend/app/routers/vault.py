@@ -276,6 +276,53 @@ def rescan_vault_document(doc_id: int, db: Session = Depends(get_db)):
     return analysis
 
 
+@router.get("/documents/{doc_id}/analysis")
+def get_vault_document_analysis(doc_id: int, db: Session = Depends(get_db)):
+    """Return structured clinical metrics, prescription applicability, and linked KB guidance for a vault document."""
+    from app.langgraph_agent import compute_clinical_metrics_and_rx
+    from app.rag_engine import retrieve_report_guidance
+
+    doc = db.query(CitizenDocument).filter(CitizenDocument.id == doc_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Vault document not found")
+
+    path = Path(doc.stored_path)
+    raw_bytes = path.read_bytes() if path.exists() else (doc.extracted_text or "").encode("utf-8")
+    case_obj = db.query(MalariaCase).filter(MalariaCase.id == doc.case_id).first() if doc.case_id else None
+    analysis = analyze_medical_document(
+        file_name=doc.file_name,
+        content_type=doc.content_type or "",
+        raw_bytes=raw_bytes,
+        notes=doc.notes or "",
+        report_type=doc.folder or "",
+        case=case_obj,
+    )
+
+    risk_metrics, prescription, what_should_be_done = compute_clinical_metrics_and_rx(
+        query=f"{doc.title} {doc.notes} {analysis.get('extracted_species', '')}",
+        intent="vault_analysis",
+        doc_analysis=analysis,
+        active_case=None,
+    )
+    linked_knowledge = analysis.get("kb_guidance") or retrieve_report_guidance(
+        f"{analysis.get('extracted_species', '')} {' '.join(analysis.get('biomarkers') or [])}",
+        top_k=2,
+    )
+
+    return {
+        "doc_id": doc.id,
+        "title": doc.title,
+        "folder": doc.folder,
+        "file_name": doc.file_name,
+        "is_valid_report": analysis.get("is_valid_report", True),
+        "summary": analysis.get("summary", doc.ai_summary),
+        "risk_metrics": risk_metrics,
+        "prescription": prescription,
+        "what_should_be_done": what_should_be_done,
+        "linked_knowledge": linked_knowledge,
+    }
+
+
 @router.get("/documents/{doc_id}/file")
 def download_vault_document(doc_id: int, db: Session = Depends(get_db)):
     doc = db.query(CitizenDocument).filter(CitizenDocument.id == doc_id).first()

@@ -1,9 +1,19 @@
 package com.ncvbdc.malariamukt.ui.home
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material3.Switch
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.ncvbdc.malariamukt.data.PatientLocationRequest
+import com.ncvbdc.malariamukt.util.GoogleMapsHelper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,16 +118,76 @@ fun CitizenHomeScreen(
     onOpenLanguage: () -> Unit = {},
     themeMode: ThemeMode = ThemeMode.LIGHT,
     onToggleTheme: () -> Unit = {},
+    refreshTrigger: Int = 0,
 ) {
     val scope = rememberCoroutineScope()
     val str = LocalStrings.current
     val langCode = LocalLangCode.current
+    val context = LocalContext.current
     var actionMsg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var locationShared by remember { mutableStateOf(false) }
+    var locationCoords by remember { mutableStateOf<String?>(null) }
+    var locationBusy by remember { mutableStateOf(false) }
+
+    fun pushPatientLocation(enable: Boolean) {
+        locationBusy = true
+        val loc = if (enable) GoogleMapsHelper.getBestLastKnownLocation(context) else null
+        scope.launch {
+            runCatching {
+                Api.updatePatientLocation(
+                    PatientLocationRequest(
+                        abhaId = session.identifier,
+                        latitude = loc?.latitude,
+                        longitude = loc?.longitude,
+                        enabled = enable,
+                    )
+                )
+            }.onSuccess { resp ->
+                locationShared = resp.locationShared
+                if (resp.latitude != null && resp.longitude != null) {
+                    locationCoords = String.format("%.4f, %.4f", resp.latitude, resp.longitude)
+                }
+                actionMsg = if (resp.locationShared) {
+                    "Live GPS location shared with ASHA & PHC team."
+                } else {
+                    "Live GPS location sharing paused."
+                }
+            }.onFailure { e ->
+                actionMsg = e.message ?: "Unable to update location."
+            }
+            locationBusy = false
+        }
+    }
+
+    val locPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            pushPatientLocation(true)
+        } else {
+            actionMsg = "Location permission is required to share your GPS with ASHA/PHC."
+        }
+    }
+
+    LaunchedEffect(session.identifier) {
+        runCatching { Api.getPatientLocation(session.identifier) }.onSuccess { resp ->
+            locationShared = resp.locationShared
+            if (resp.latitude != null && resp.longitude != null) {
+                locationCoords = String.format("%.4f, %.4f", resp.latitude, resp.longitude)
+            }
+        }
+    }
     val res = rememberResource(session.identifier) {
         val cases = Api.cases(abhaId = session.identifier)
         val latest = cases.maxByOrNull { it.createdAt }
         CitizenData(cases, latest?.let { Api.dossier(it.id) })
+    }
+
+    LaunchedEffect(refreshTrigger) {
+        if (refreshTrigger > 0) res.reload()
     }
 
     PullToRefreshBox(isRefreshing = res.refreshing, onRefresh = res.reload, modifier = Modifier.fillMaxSize()) {
@@ -167,6 +238,45 @@ fun CitizenHomeScreen(
                         modifier = Modifier.weight(1f),
                         onClick = { onNavigate(Routes.HAZARDS) },
                     )
+                }
+            }
+            item {
+                val locTitle = when (langCode.lowercase().take(2)) {
+                    "te" -> "నా లైవ్ లొకేషన్ షేర్ చేయండి"
+                    "hi" -> "मेरा लाइव लोकेशन साझा करें"
+                    else -> "Share My Live Location"
+                }
+                val locSub = when (langCode.lowercase().take(2)) {
+                    "te" -> if (locationShared) "ASHA & PHC మ్యాప్‌లో కనిపిస్తోంది" else "ASHA & DMHO సహాయం కోసం GPS ఆన్ చేయండి"
+                    "hi" -> if (locationShared) "ASHA और PHC मानचित्र पर सक्रिय" else "ASHA और DMHO मदद के लिए GPS चालू करें"
+                    else -> if (locationShared) "Visible on ASHA & DMHO outbreak map" else "Allow ASHA & PHC team to find you faster"
+                }
+                GlassCard(Modifier.padding(horizontal = 16.dp).padding(top = 12.dp).fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(Icons.Filled.LocationOn, if (locationShared) Brand.Teal else Brand.Royal)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(locTitle, style = MaterialTheme.typography.titleSmall)
+                            Text(locSub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            locationCoords?.let { coords ->
+                                Text("GPS: $coords", style = MaterialTheme.typography.labelSmall, color = Brand.Teal)
+                            }
+                        }
+                        Switch(
+                            checked = locationShared,
+                            enabled = !locationBusy,
+                            onCheckedChange = { checked ->
+                                if (checked) {
+                                    val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                    val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                    if (fine || coarse) pushPatientLocation(true)
+                                    else locPermLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                                } else {
+                                    pushPatientLocation(false)
+                                }
+                            },
+                        )
+                    }
                 }
             }
             when (val s = res.state) {

@@ -22,6 +22,159 @@ const STATES = [
   "Madhya Pradesh",
 ];
 
+const DISEASE_PRESETS: Record<
+  string,
+  {
+    defaultTest: string;
+    tests: { value: string; label: string }[];
+    defaultSpecies: string;
+    speciesOptions: { value: string; label: string }[];
+    protocolNote: string;
+  }
+> = {
+  Malaria: {
+    defaultTest: "RDT",
+    tests: [
+      { value: "RDT", label: "Bivalent RDT (M1)" },
+      { value: "Microscopy", label: "Light Microscopy Smear (M2)" },
+    ],
+    defaultSpecies: "P. falciparum",
+    speciesOptions: [
+      { value: "P. falciparum", label: "P. falciparum (Pf)" },
+      { value: "P. vivax", label: "P. vivax (Pv)" },
+      { value: "Mixed", label: "Mixed (Pf + Pv)" },
+      { value: "Negative", label: "Negative (Suspect Only)" },
+    ],
+    protocolNote: "ICMR-NCVBDC Malaria CDSS active below.",
+  },
+  Dengue: {
+    defaultTest: "NS1 ELISA",
+    tests: [
+      { value: "NS1 ELISA", label: "NS1 Antigen ELISA (Day 1–5)" },
+      { value: "IgM ELISA", label: "Dengue IgM MAC-ELISA (>Day 5)" },
+      { value: "RT-PCR", label: "DENV RT-PCR" },
+      { value: "Clinical", label: "Clinical Suspect" },
+    ],
+    defaultSpecies: "DENV",
+    speciesOptions: [
+      { value: "DENV", label: "DENV (Dengue Virus)" },
+      { value: "Negative", label: "Negative (Suspect Only)" },
+    ],
+    protocolNote:
+      "NCVBDC Dengue Protocol: Paracetamol only for fever — STRICTLY AVOID NSAIDs/Aspirin/Ibuprofen. Monitor platelets, hematocrit & warning signs.",
+  },
+  Chikungunya: {
+    defaultTest: "IgM ELISA",
+    tests: [
+      { value: "IgM ELISA", label: "Chikungunya IgM ELISA" },
+      { value: "RT-PCR", label: "CHIKV RT-PCR" },
+      { value: "Clinical", label: "Clinical Suspect" },
+    ],
+    defaultSpecies: "CHIKV",
+    speciesOptions: [
+      { value: "CHIKV", label: "CHIKV (Chikungunya Virus)" },
+      { value: "Negative", label: "Negative" },
+    ],
+    protocolNote:
+      "NCVBDC Chikungunya Protocol: Supportive care, hydration & Paracetamol until Dengue is ruled out; Friday Dry Day Aedes source reduction.",
+  },
+  "Yellow Fever": {
+    defaultTest: "RT-PCR",
+    tests: [
+      { value: "RT-PCR", label: "Yellow Fever RT-PCR (NIV Pune)" },
+      { value: "IgM ELISA", label: "IgM ELISA" },
+      { value: "Clinical", label: "Clinical / Travel Suspect" },
+    ],
+    defaultSpecies: "Clinical",
+    speciesOptions: [
+      { value: "Clinical", label: "Clinical / Suspected YF" },
+      { value: "Negative", label: "Negative" },
+    ],
+    protocolNote:
+      "MoHFW / IHR Protocol: Immediate isolation under mosquito-proof net, verify international travel & 10-day YF vaccination certificate, notify IDSP/DMO.",
+  },
+  "Japanese Encephalitis (JE/AES)": {
+    defaultTest: "IgM ELISA",
+    tests: [
+      { value: "IgM ELISA", label: "CSF / Serum JE IgM ELISA" },
+      { value: "RT-PCR", label: "JEV RT-PCR" },
+      { value: "Clinical", label: "Acute Encephalitis Syndrome (AES)" },
+    ],
+    defaultSpecies: "JEV",
+    speciesOptions: [
+      { value: "JEV", label: "JEV (Japanese Encephalitis Virus)" },
+      { value: "Clinical", label: "Clinical AES" },
+      { value: "Negative", label: "Negative" },
+    ],
+    protocolNote:
+      "NCVBDC JE/AES Protocol: Urgent referral to ICU/District Hospital for airway, seizure & ICP management; notify DMO for Culex fogging & UIP vaccination review.",
+  },
+  "Lymphatic Filariasis": {
+    defaultTest: "Night Blood Smear",
+    tests: [
+      { value: "Night Blood Smear", label: "Night Blood Smear (8 PM – 12 AM)" },
+      { value: "RDT", label: "FTS / Antigen RDT" },
+      { value: "Clinical", label: "Clinical (Lymphedema / Hydrocele)" },
+    ],
+    defaultSpecies: "W. bancrofti",
+    speciesOptions: [
+      { value: "W. bancrofti", label: "Wuchereria bancrofti" },
+      { value: "Clinical", label: "Clinical MMDP Case" },
+      { value: "Negative", label: "Negative" },
+    ],
+    protocolNote:
+      "NCVBDC Filariasis Protocol: Enrol for DEC + Albendazole (or IDA) MDA and MMDP home-based limb hygiene / hydrocele surgery referral.",
+  },
+  "Kala-Azar": {
+    defaultTest: "rK39 RDT",
+    tests: [
+      { value: "rK39 RDT", label: "rK39 Rapid Diagnostic Test" },
+      { value: "Microscopy", label: "Splenic / Bone Marrow Aspirate" },
+      { value: "Clinical", label: "Clinical (>2w Fever + Splenomegaly)" },
+    ],
+    defaultSpecies: "L. donovani",
+    speciesOptions: [
+      { value: "L. donovani", label: "Leishmania donovani" },
+      { value: "Negative", label: "Negative" },
+    ],
+    protocolNote:
+      "NCVBDC Kala-Azar Protocol: Single-dose IV Liposomal Amphotericin B (L-AmB 10 mg/kg) at designated CHC/DH + sandfly IRS & PKDL follow-up.",
+  },
+  Zika: {
+    defaultTest: "RT-PCR",
+    tests: [
+      { value: "RT-PCR", label: "ZIKV RT-PCR (ICMR-VRDL)" },
+      { value: "IgM ELISA", label: "Zika IgM ELISA" },
+      { value: "Clinical", label: "Clinical Suspect" },
+    ],
+    defaultSpecies: "ZIKV",
+    speciesOptions: [
+      { value: "ZIKV", label: "ZIKV (Zika Virus)" },
+      { value: "Negative", label: "Negative" },
+    ],
+    protocolNote:
+      "ICMR Zika Protocol: Supportive care, strict Aedes bite prevention, and mandatory ANC ultrasound monitoring if pregnant (microcephaly surveillance).",
+  },
+  "Diarrhea (ADD)": {
+    defaultTest: "Stool/Clinical",
+    tests: [
+      { value: "Stool/Clinical", label: "Stool Hanging Drop / Culture & Clinical" },
+      { value: "RDT", label: "Cholera RDT" },
+      { value: "Clinical", label: "Clinical Dehydration (Plan A/B/C)" },
+    ],
+    defaultSpecies: "ADD/Vibrio",
+    speciesOptions: [
+      { value: "ADD/Vibrio", label: "ADD / Suspected Vibrio cholerae" },
+      { value: "Clinical", label: "Acute Diarrhoeal Disease (Clinical)" },
+      { value: "Negative", label: "Negative" },
+    ],
+    protocolNote:
+      "ICMR-NICED / IDSP Stop Diarrhoea Protocol: Low-osmolarity ORS + Zinc (20 mg/day x 14d; 10 mg if <6m), IV Ringer's Lactate for Plan C severe dehydration, and village water chlorination.",
+  },
+};
+
+const DISEASE_NAMES = Object.keys(DISEASE_PRESETS);
+
 export function CaseEntryModal({ open, session, onClose, onCreated }: Props) {
   const [form, setForm] = useState({
     abha_id: "91-2814-6620-9910",
@@ -35,11 +188,12 @@ export function CaseEntryModal({ open, session, onClose, onCreated }: Props) {
     severe_danger_signs: false,
     state: "Andhra Pradesh",
     district: "Alluri Sitharama Raju",
-    block: session?.block && session.block !== "All Blocks" ? session.block : "Paderu",
+    block: session?.block && !session.block.startsWith("All Blocks") ? session.block : "Paderu",
     village: "Chintalaveedhi",
     latitude: 18.084,
     longitude: 82.663,
     dpdp_consent_given: true,
+    disease_type: "Malaria",
     test_type: "RDT",
     species: "P. falciparum",
     case_classification: "Indigenous",
@@ -50,7 +204,12 @@ export function CaseEntryModal({ open, session, onClose, onCreated }: Props) {
     if (session) {
       setForm((f) => ({
         ...f,
-        block: session.block && session.block !== "All Blocks" ? session.block : f.block,
+        block:
+          session.block && !session.block.startsWith("All Blocks")
+            ? session.block
+            : f.block.startsWith("All Blocks")
+              ? "Paderu"
+              : f.block,
         reported_by: session.user_name,
       }));
     }
@@ -60,8 +219,24 @@ export function CaseEntryModal({ open, session, onClose, onCreated }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
+  const activePreset = DISEASE_PRESETS[form.disease_type] ?? DISEASE_PRESETS.Malaria;
+  const isMalaria = form.disease_type === "Malaria";
+
+  const handleDiseaseChange = (nextDisease: string) => {
+    const preset = DISEASE_PRESETS[nextDisease] ?? DISEASE_PRESETS.Malaria;
+    setForm((f) => ({
+      ...f,
+      disease_type: nextDisease,
+      test_type: preset.defaultTest,
+      species: preset.defaultSpecies,
+    }));
+  };
+
   useEffect(() => {
-    if (!open) return;
+    if (!open || !isMalaria) {
+      setCdss(null);
+      return;
+    }
     let active = true;
     api
       .previewCdss({
@@ -83,6 +258,7 @@ export function CaseEntryModal({ open, session, onClose, onCreated }: Props) {
     };
   }, [
     open,
+    isMalaria,
     form.age_years,
     form.weight_kg,
     form.pregnant,
@@ -119,24 +295,43 @@ export function CaseEntryModal({ open, session, onClose, onCreated }: Props) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="case-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/60 p-3 sm:p-4"
     >
-      <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded border border-[#94A3B8] bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-[#CBD5E1] bg-[#1B3A6B] px-5 py-3 text-white">
-          <h2 id="case-modal-title" className="text-base font-bold">
-            Log Fever / Malaria Case (IHIP M1/M2 &amp; ICMR-NCVBDC CDSS)
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded border border-[#94A3B8] bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#CBD5E1] bg-[#1B3A6B] px-5 py-3 text-white">
+          <h2 id="case-modal-title" className="min-w-0 text-base font-bold">
+            Log Vector-Borne / Febrile Case (IHIP M1/M2 &amp; NCVBDC/IDSP CDSS)
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="rounded p-1 hover:bg-white/15"
+            className="shrink-0 rounded p-1 hover:bg-white/15"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-5 text-sm">
+        <form onSubmit={handleSubmit} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-sm">
+          {/* Disease / Syndrome Selector */}
+          <div className="rounded border border-[#CBD5E1] bg-[#EEF3FA] p-3">
+            <label htmlFor="disease-type" className="block text-xs font-bold text-[#1B3A6B]">
+              Disease / Syndrome (NCVBDC &amp; IDSP Surveillance)
+            </label>
+            <select
+              id="disease-type"
+              value={form.disease_type}
+              onChange={(e) => handleDiseaseChange(e.target.value)}
+              className="mt-1 w-full rounded border border-[#94A3B8] bg-white px-2.5 py-1.5 text-sm font-bold text-[#1B3A6B]"
+            >
+              {DISEASE_NAMES.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor="abha" className="block text-xs font-semibold text-[#334155]">
@@ -274,13 +469,16 @@ export function CaseEntryModal({ open, session, onClose, onCreated }: Props) {
                 onChange={(e) => setForm({ ...form, test_type: e.target.value })}
                 className="mt-1 w-full rounded border border-[#94A3B8] px-2 py-1.5"
               >
-                <option value="RDT">Bivalent RDT (M1)</option>
-                <option value="Microscopy">Light Microscopy Smear (M2)</option>
+                {activePreset.tests.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
               <label htmlFor="species" className="block text-xs font-semibold text-[#334155]">
-                Parasite Species Result
+                {isMalaria ? "Parasite Species Result" : "Pathogen / Confirmation Result"}
               </label>
               <select
                 id="species"
@@ -288,10 +486,11 @@ export function CaseEntryModal({ open, session, onClose, onCreated }: Props) {
                 onChange={(e) => setForm({ ...form, species: e.target.value })}
                 className="mt-1 w-full rounded border border-[#94A3B8] px-2 py-1.5"
               >
-                <option value="P. falciparum">P. falciparum (Pf)</option>
-                <option value="P. vivax">P. vivax (Pv)</option>
-                <option value="Mixed">Mixed (Pf + Pv)</option>
-                <option value="Negative">Negative (Suspect Only)</option>
+                {activePreset.speciesOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
@@ -357,8 +556,8 @@ export function CaseEntryModal({ open, session, onClose, onCreated }: Props) {
             </label>
           </div>
 
-          {/* Live ICMR CDSS Preview */}
-          {cdss && (
+          {/* Live ICMR CDSS Preview (Malaria) or NCVBDC/IDSP Protocol Banner (Other Diseases) */}
+          {isMalaria && cdss ? (
             <div
               className={`rounded border p-3 ${
                 cdss.is_emergency_referral || cdss.primaquine_blocked
@@ -381,7 +580,15 @@ export function CaseEntryModal({ open, session, onClose, onCreated }: Props) {
                 </p>
               )}
             </div>
-          )}
+          ) : !isMalaria ? (
+            <div className="rounded border border-[#93C5FD] bg-[#EFF6FF] p-3">
+              <div className="flex items-center gap-2 font-bold text-[#1B3A6B]">
+                <ShieldCheck className="h-4 w-4 text-[#1B3A6B]" />
+                <span>NCVBDC / IDSP Protocol — {form.disease_type}</span>
+              </div>
+              <p className="mt-1 text-xs text-[#1E293B]">{activePreset.protocolNote}</p>
+            </div>
+          ) : null}
 
           <label className="flex items-start gap-2 text-xs text-[#334155]">
             <input

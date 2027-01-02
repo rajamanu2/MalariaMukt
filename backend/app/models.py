@@ -30,10 +30,13 @@ class MalariaCase(Base):
     village: Mapped[str] = mapped_column(String(80))
     latitude: Mapped[float] = mapped_column(Float)
     longitude: Mapped[float] = mapped_column(Float)
+    location_shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    location_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     dpdp_consent_given: Mapped[bool] = mapped_column(Boolean, default=True)
-    test_type: Mapped[str] = mapped_column(String(24))  # RDT | Microscopy
-    species: Mapped[str] = mapped_column(String(32), index=True)  # Negative | P. vivax | P. falciparum | Mixed
+    disease_type: Mapped[str] = mapped_column(String(64), default="Malaria", index=True)
+    test_type: Mapped[str] = mapped_column(String(24))  # RDT | Microscopy | NS1 ELISA | IgM ELISA | Clinical
+    species: Mapped[str] = mapped_column(String(32), index=True)  # Negative | P. vivax | P. falciparum | Mixed | etc.
     microscopy_slide_status: Mapped[str] = mapped_column(String(32), default="Not Required")  # Pending | Confirmed | Concordant | Not Required
     case_classification: Mapped[str] = mapped_column(String(24), default="Indigenous")  # Indigenous | Imported | Relapse
 
@@ -72,6 +75,9 @@ class MalariaCase(Base):
     citizen_documents: Mapped[list["CitizenDocument"]] = relationship(
         back_populates="case"
     )
+    response_137: Mapped["CaseResponse137 | None"] = relationship(
+        back_populates="case", uselist=False, cascade="all, delete-orphan"
+    )
 
 
 class FollowUpLog(Base):
@@ -98,6 +104,8 @@ class RRTAlert(Base):
     village: Mapped[str] = mapped_column(String(80))
     latitude: Mapped[float] = mapped_column(Float)
     longitude: Mapped[float] = mapped_column(Float)
+    location_shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    location_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     case_count_1km: Mapped[int] = mapped_column(Integer)
     severity: Mapped[str] = mapped_column(String(24))  # High | Critical
     status: Mapped[str] = mapped_column(String(24), default="Open")  # Open | Dispatched | Resolved
@@ -250,6 +258,8 @@ class HazardReport(Base):
     address_hint: Mapped[str] = mapped_column(String(200), default="")
     latitude: Mapped[float] = mapped_column(Float)
     longitude: Mapped[float] = mapped_column(Float)
+    location_shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    location_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     photo_file_name: Mapped[str] = mapped_column(String(200), default="")
     photo_stored_path: Mapped[str] = mapped_column(String(320), default="")
     photo_content_type: Mapped[str] = mapped_column(String(100), default="")
@@ -258,3 +268,351 @@ class HazardReport(Base):
     resolution_notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CaseResponse137(Base):
+    """Mandatory 1-3-7 malaria case notification, investigation, and focus response SLA."""
+
+    __tablename__ = "case_responses_137"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("malaria_cases.id"), unique=True, index=True)
+
+    day1_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    day1_notified_by: Mapped[str] = mapped_column(String(100), default="")
+    day1_within_sla: Mapped[bool] = mapped_column(Boolean, default=True)
+    day1_notes: Mapped[str] = mapped_column(Text, default="")
+
+    day3_investigated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    day3_investigated_by: Mapped[str] = mapped_column(String(100), default="")
+    day3_travel_history: Mapped[str] = mapped_column(String(160), default="")
+    day3_likely_source: Mapped[str] = mapped_column(String(160), default="")
+    day3_classification_confirmed: Mapped[str] = mapped_column(String(32), default="")
+    day3_within_sla: Mapped[bool] = mapped_column(Boolean, default=False)
+    day3_notes: Mapped[str] = mapped_column(Text, default="")
+
+    day7_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    day7_completed_by: Mapped[str] = mapped_column(String(100), default="")
+    day7_racd_screened_households: Mapped[int] = mapped_column(Integer, default=0)
+    day7_racd_slides_or_rdts: Mapped[int] = mapped_column(Integer, default=0)
+    day7_vector_control_actions: Mapped[str] = mapped_column(Text, default="")
+    day7_within_sla: Mapped[bool] = mapped_column(Boolean, default=False)
+    day7_notes: Mapped[str] = mapped_column(Text, default="")
+
+    overall_sla_status: Mapped[str] = mapped_column(String(32), default="Day 1 Done", index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    case: Mapped["MalariaCase"] = relationship(back_populates="response_137")
+
+
+class FieldInspection(Base):
+    """Official 9-Point Supervisory Field Inspection Checklist."""
+
+    __tablename__ = "field_inspections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    inspection_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    block: Mapped[str] = mapped_column(String(64), default="Paderu", index=True)
+    phc_name: Mapped[str] = mapped_column(String(100), default="Paderu PHC")
+    sub_center: Mapped[str] = mapped_column(String(100), default="")
+    village: Mapped[str] = mapped_column(String(100), default="")
+
+    inspector_role: Mapped[str] = mapped_column(String(32), index=True)
+    inspector_name: Mapped[str] = mapped_column(String(120))
+    inspected_staff_role: Mapped[str] = mapped_column(String(32), default="asha")
+    inspected_staff_name: Mapped[str] = mapped_column(String(120), default="")
+    inspection_date: Mapped[str] = mapped_column(String(20), index=True)
+
+    household_coverage_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    fever_surveillance_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    testing_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    treatment_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    followup_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    llin_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    irs_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    registers_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    reporting_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    score_out_of_9: Mapped[int] = mapped_column(Integer, default=0)
+    compliance_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    observations: Mapped[str] = mapped_column(Text, default="")
+    corrective_action: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(32), default="Needs Action", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class WorkCalendarTask(Base):
+    """Role-wise Daily / Weekly / Monthly field work calendar & pending alerts."""
+
+    __tablename__ = "work_calendar_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    task_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    role: Mapped[str] = mapped_column(String(32), index=True)
+    cadence: Mapped[str] = mapped_column(String(16), index=True)  # Daily | Weekly | Monthly
+    title: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str] = mapped_column(Text, default="")
+    scheduled_day_hint: Mapped[str] = mapped_column(String(100), default="")
+    due_date: Mapped[str] = mapped_column(String(20), index=True)
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    block: Mapped[str] = mapped_column(String(64), default="Paderu", index=True)
+    sub_center: Mapped[str] = mapped_column(String(100), default="")
+    status: Mapped[str] = mapped_column(String(24), default="Pending", index=True)
+    priority: Mapped[str] = mapped_column(String(24), default="Normal")
+    completed_by: Mapped[str] = mapped_column(String(120), default="")
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class VectorControlLog(Base):
+    """NCVBDC VC1-VC6 Vector Control & Friday Dry Day operational logs."""
+
+    __tablename__ = "vector_control_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    record_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    format_code: Mapped[str] = mapped_column(String(8), index=True)  # VC1..VC6
+    format_title: Mapped[str] = mapped_column(String(160))
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    block: Mapped[str] = mapped_column(String(64), default="Paderu", index=True)
+    phc_name: Mapped[str] = mapped_column(String(100), default="")
+    village: Mapped[str] = mapped_column(String(100), default="")
+    reporting_period: Mapped[str] = mapped_column(String(40), default="")
+    target_units: Mapped[int] = mapped_column(Integer, default=0)
+    covered_units: Mapped[int] = mapped_column(Integer, default=0)
+    coverage_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    dry_day_observed: Mapped[bool] = mapped_column(Boolean, default=False)
+    larvicide_used: Mapped[str] = mapped_column(String(100), default="")
+    llin_distributed: Mapped[int] = mapped_column(Integer, default=0)
+    irs_rooms_sprayed: Mapped[int] = mapped_column(Integer, default=0)
+    submitted_by: Mapped[str] = mapped_column(String(120), default="")
+    submitted_role: Mapped[str] = mapped_column(String(32), default="mphw")
+    remarks: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CorrectiveAction(Base):
+    """12-Point Monthly District Review corrective-action tracker (Sec. 8F)."""
+
+    __tablename__ = "corrective_actions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    action_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    phc: Mapped[str] = mapped_column(String(100), default="Paderu PHC", index=True)
+    block: Mapped[str] = mapped_column(String(64), default="Paderu", index=True)
+    observation: Mapped[str] = mapped_column(Text)
+    assigned_to: Mapped[str] = mapped_column(String(120))
+    due_date: Mapped[str] = mapped_column(String(20), index=True)
+    status: Mapped[str] = mapped_column(String(24), default="Open", index=True)  # Open | In Progress | Closed
+    closure_notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class HouseholdRegister(Base):
+    """Household Master Register & Fortnightly Active Surveillance (NCVBDC 26 Sept 2025 Advisory)."""
+
+    __tablename__ = "household_registers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    household_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    block: Mapped[str] = mapped_column(String(64), default="Paderu", index=True)
+    village: Mapped[str] = mapped_column(String(100), index=True)
+    habitation: Mapped[str] = mapped_column(String(100), index=True)
+    head_of_household: Mapped[str] = mapped_column(String(120))
+    members_count: Mapped[int] = mapped_column(Integer, default=4)
+    llin_distributed: Mapped[int] = mapped_column(Integer, default=0)
+    llin_sleeping_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_fortnightly_survey_date: Mapped[str] = mapped_column(String(20), default="")
+    fever_cases_found: Mapped[int] = mapped_column(Integer, default=0)
+    missed_habitation: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    surveyed_by: Mapped[str] = mapped_column(String(120), default="ASHA Worker")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class UrgentEscalation(Base):
+    """Urgent Escalation & Severe Malaria / Death Audit tracker."""
+
+    __tablename__ = "urgent_escalations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    escalation_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    severity: Mapped[str] = mapped_column(String(32), index=True)  # Severe Malaria | Malaria Death | Unusual Cluster
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    block: Mapped[str] = mapped_column(String(64), default="Paderu", index=True)
+    phc: Mapped[str] = mapped_column(String(100), default="Paderu PHC", index=True)
+    village: Mapped[str] = mapped_column(String(100), default="")
+    patient_name: Mapped[str] = mapped_column(String(120), default="")
+    case_uid: Mapped[str] = mapped_column(String(40), default="", index=True)
+    danger_signs: Mapped[str] = mapped_column(Text, default="")
+    reported_by: Mapped[str] = mapped_column(String(120), default="")
+    escalated_to: Mapped[str] = mapped_column(String(120), default="DMO & DM&HO")
+    status: Mapped[str] = mapped_column(String(24), default="Open", index=True)  # Open | Acknowledged | Resolved
+    audit_findings: Mapped[str] = mapped_column(Text, default="")
+    referral_facility: Mapped[str] = mapped_column(String(140), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class PhcMicroplan(Base):
+    """PHC & Sub-Unit Malaria Elimination Microplan."""
+
+    __tablename__ = "phc_microplans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    microplan_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    phc: Mapped[str] = mapped_column(String(100), index=True)
+    subunit: Mapped[str] = mapped_column(String(100), default="")
+    block: Mapped[str] = mapped_column(String(64), index=True)
+    high_risk_villages_count: Mapped[int] = mapped_column(Integer, default=0)
+    priority_villages: Mapped[str] = mapped_column(Text, default="")
+    monthly_fever_target: Mapped[int] = mapped_column(Integer, default=0)
+    monthly_rdt_target: Mapped[int] = mapped_column(Integer, default=0)
+    irs_round1_date: Mapped[str] = mapped_column(String(20), default="")
+    irs_round2_date: Mapped[str] = mapped_column(String(20), default="")
+    llin_target: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(24), default="Active", index=True)  # Draft | Approved | Active
+    prepared_by: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class LogisticsIndent(Base):
+    """Extended Logistics, Spray Equipment & Manpower Indent Tracker."""
+
+    __tablename__ = "logistics_indents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    indent_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    category: Mapped[str] = mapped_column(String(48), index=True)
+    item_name: Mapped[str] = mapped_column(String(160))
+    phc: Mapped[str] = mapped_column(String(100), default="Paderu PHC", index=True)
+    block: Mapped[str] = mapped_column(String(64), default="Paderu", index=True)
+    current_qty: Mapped[int] = mapped_column(Integer, default=0)
+    required_qty: Mapped[int] = mapped_column(Integer, default=0)
+    urgency: Mapped[str] = mapped_column(String(24), default="Normal", index=True)  # Normal | Urgent | Critical
+    escalated_to: Mapped[str] = mapped_column(String(32), default="DMO", index=True)  # DM&HO | ITDA PO | DMO
+    status: Mapped[str] = mapped_column(String(24), default="Pending", index=True)  # Pending | Approved | Dispatched
+    remarks: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class CrossNotification(Base):
+    """Cross-Notification, Migrant Cases & Private Facility Reporting."""
+
+    __tablename__ = "cross_notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    notification_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    record_type: Mapped[str] = mapped_column(String(48), index=True)  # Migrant Cross-Notification | Private Facility Report
+    facility_or_source: Mapped[str] = mapped_column(String(160))
+    origin_district_or_state: Mapped[str] = mapped_column(String(120), default="")
+    current_block: Mapped[str] = mapped_column(String(64), default="Paderu", index=True)
+    village: Mapped[str] = mapped_column(String(100), default="")
+    patient_name: Mapped[str] = mapped_column(String(120))
+    species: Mapped[str] = mapped_column(String(32), default="P. falciparum", index=True)
+    test_type: Mapped[str] = mapped_column(String(24), default="RDT")
+    reported_by: Mapped[str] = mapped_column(String(120), default="")
+    status: Mapped[str] = mapped_column(String(24), default="Pending", index=True)  # Pending | Verified | Notified
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class EntomologySite(Base):
+    """Entomological Surveillance & Larval Breeding Site Mapping."""
+
+    __tablename__ = "entomology_sites"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    site_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    village: Mapped[str] = mapped_column(String(100), index=True)
+    block: Mapped[str] = mapped_column(String(64), default="Paderu", index=True)
+    habitat_type: Mapped[str] = mapped_column(String(48), index=True)
+    latitude: Mapped[float] = mapped_column(Float)
+    longitude: Mapped[float] = mapped_column(Float)
+    vector_species: Mapped[str] = mapped_column(String(48), index=True)
+    larval_density: Mapped[str] = mapped_column(String(24), default="Moderate", index=True)  # Low | Moderate | High
+    intervention: Mapped[str] = mapped_column(String(64), default="Pending")
+    insecticide_susceptibility: Mapped[str] = mapped_column(String(120), default="Susceptible to Alpha-Cypermethrin 5%")
+    surveyed_by: Mapped[str] = mapped_column(String(120), default="")
+    status: Mapped[str] = mapped_column(String(24), default="Active", index=True)  # Active | Treated | Cleared
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class TrainingModule(Base):
+    """Bilingual (English + Telugu) NCVBDC 2025 ASHA / MPHW Training Modules."""
+
+    __tablename__ = "training_modules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    module_code: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    title_en: Mapped[str] = mapped_column(String(200))
+    title_te: Mapped[str] = mapped_column(String(240))
+    target_roles: Mapped[str] = mapped_column(String(160), default="asha,anm,mphw")
+    duration_mins: Mapped[int] = mapped_column(Integer, default=20)
+    summary_en: Mapped[str] = mapped_column(Text, default="")
+    summary_te: Mapped[str] = mapped_column(Text, default="")
+    key_points_en: Mapped[str] = mapped_column(Text, default="")
+    key_points_te: Mapped[str] = mapped_column(Text, default="")
+    guideline_ref: Mapped[str] = mapped_column(String(160), default="NCVBDC 2025")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TrainingCompletion(Base):
+    """Staff completion & refresher certification record for NCVBDC training modules."""
+
+    __tablename__ = "training_completions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    completion_uid: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    staff_name: Mapped[str] = mapped_column(String(120))
+    role: Mapped[str] = mapped_column(String(32), index=True)
+    block: Mapped[str] = mapped_column(String(64), default="Paderu", index=True)
+    district: Mapped[str] = mapped_column(String(64), default="Alluri Sitharama Raju", index=True)
+    module_code: Mapped[str] = mapped_column(String(40), index=True)
+    quiz_score_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    certified: Mapped[bool] = mapped_column(Boolean, default=False)
+    completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class OfflineSyncReceipt(Base):
+    """Idempotency ledger for offline-first mobile batch sync."""
+
+    __tablename__ = "offline_sync_receipts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    client_uuid: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    device_id: Mapped[str] = mapped_column(String(100), index=True)
+    role: Mapped[str] = mapped_column(String(32), default="asha")
+    entity_type: Mapped[str] = mapped_column(String(32), index=True)
+    server_record_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    server_uid: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(24), default="synced")
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AuditLog(Base):
+    """CERT-In 185-Day Security & Access Audit Trail (DPDP Act 2023)."""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    event_uid: Mapped[str] = mapped_column(String(48), unique=True, index=True)
+    actor_role: Mapped[str] = mapped_column(String(48), index=True)
+    actor_name: Mapped[str] = mapped_column(String(160), default="")
+    action: Mapped[str] = mapped_column(String(64), index=True)
+    resource: Mapped[str] = mapped_column(String(160), index=True)
+    details: Mapped[str] = mapped_column(Text, default="")
+    ip_address: Mapped[str] = mapped_column(String(64), default="127.0.0.1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

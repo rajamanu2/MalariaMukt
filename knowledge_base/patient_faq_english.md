@@ -9,8 +9,8 @@ Malaria usually starts **7 to 14 days** after an infected *Anopheles* mosquito b
 
 ## When should I get tested for malaria?
 Get tested **within 24 hours of any fever**—do not wait for fever to worsen or take leftover antibiotics/painkillers alone.
-- Visit your village **ASHA**, **ANM**, or nearest **PHC / Sub-Centre** for a free **Rapid Diagnostic Test (RDT)** (a simple finger-prick test giving results in 15–20 minutes) or a **blood smear**.
-- Always ask for your test result (*Pf* or *Pv*) before taking malaria medicines.
+- Visit your village **ASHA**, **ANM**, **MPHW**, or nearest **PHC / Sub-Centre** for a free **Rapid Diagnostic Test (RDT)** (a simple finger-prick test giving results in 15–20 minutes) or a **blood smear**, or participate in **fortnightly house-to-house fever screening** (per NCVBDC advisory dated 26 September 2025).
+- Always ask for your test result (*Pf* or *Pv*) before taking malaria medicines, and keep your **ABHA Malaria Health Card** updated.
 
 ## What medicines are given, and why must I finish the full course?
 - ***P. falciparum* (*Pf*)**: Treated with a 3-day **ACT** blister pack plus a single dose of **Primaquine** on Day 2 (except in infants < 1 year and pregnant women).
@@ -24,9 +24,9 @@ Get tested **within 24 hours of any fever**—do not wait for fever to worsen or
 ## How can my family prevent malaria?
 - **Sleep under an LLIN** (insecticide-treated bed net) every night, especially pregnant women and young children. Wash the net gently in cold water and dry it in the **shade**, never in direct sun.
 - **Allow IRS spraying** inside all rooms of your house and do not whitewash or mud-plaster walls for 3 months afterward.
-- **Observe a Weekly Dry Day**: Empty, scrub, and dry coolers, pots, drums, and tires once a week; drain stagnant water around the house.
+- **Observe Friday Dry Day Every Friday**: Per the **NCVBDC advisory dated 26 September 2025**, empty, scrub, and dry coolers, pots, drums, and tires every **Friday** (**Friday Dry Day**), and drain stagnant water around the house.
 - **Need Help?**: Call **104 Health Helpline** (24×7 medical advice) or **108 Ambulance** for emergencies.
 
 ## Sources & References
-- NCVBDC Citizen IEC & Patient Education Guidelines, MoHFW, Government of India — [ncvbdc.mohfw.gov.in](https://ncvbdc.mohfw.gov.in)
+- NCVBDC Citizen IEC, Patient Education Guidelines & NCVBDC Advisory dated 26 September 2025, MoHFW, Government of India — [ncvbdc.mohfw.gov.in](https://ncvbdc.mohfw.gov.in)
 - National Drug Policy on Malaria (2013/2014), NCVBDC — [ncvbdc.mohfw.gov.in](https://ncvbdc.mohfw.gov.in)

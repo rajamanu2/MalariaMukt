@@ -104,6 +104,8 @@ import com.ncvbdc.malariamukt.data.Api
 import com.ncvbdc.malariamukt.data.AuthSession
 import com.ncvbdc.malariamukt.data.AutoBookRequest
 import com.ncvbdc.malariamukt.data.CarePlanCreate
+import com.ncvbdc.malariamukt.data.CaseResponse137
+import com.ncvbdc.malariamukt.data.CaseResponse137Update
 import com.ncvbdc.malariamukt.data.MalariaCase
 import com.ncvbdc.malariamukt.data.Options
 import com.ncvbdc.malariamukt.data.PatientDossier
@@ -153,8 +155,8 @@ fun CaseDetailScreen(session: AuthSession, caseId: Int, onBack: () -> Unit) {
     var picked by remember { mutableStateOf<PickedFile?>(null) }
     var scanResult by remember { mutableStateOf<AiScanResult?>(null) }
 
-    val tabs = if (session.isCitizen) listOf("Overview", "Care plan", "Reports", "Visits", "Progress")
-    else listOf("Overview", "Care plan", "Reports", "Weekly", "Visits", "Sync")
+    val tabs = if (session.isCitizen) listOf("Overview", "1-3-7 SLA", "Care plan", "Reports", "Visits", "Progress")
+    else listOf("Overview", "1-3-7 SLA", "Care plan", "Reports", "Weekly", "Visits", "Sync")
 
     fun act(success: String, block: suspend () -> Unit) {
         busy = true
@@ -222,6 +224,7 @@ fun CaseDetailScreen(session: AuthSession, caseId: Int, onBack: () -> Unit) {
                     }
                     when (tabs[tab]) {
                         "Overview" -> overviewTab(c, session, busy, ::act)
+                        "1-3-7 SLA" -> sla137Tab(d, session, busy, ::act)
                         "Care plan" -> carePlanTab(d, session, onAdd = { showCarePlan = true }, act = ::act)
                         "Reports" -> reportsTab(d, session, busy, onUpload = { picker.launch("*/*") }) { reportId ->
                             busy = true
@@ -374,10 +377,10 @@ private fun LazyListScope.overviewTab(c: MalariaCase, session: AuthSession, busy
             }
         }
     }
-    if (session.canManage) {
+    if (session.canClinicalOverride) {
         item {
             AppCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                Text("Clinical status", style = MaterialTheme.typography.titleMedium)
+                Text("Clinical status (L6+ MO Override)", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
                 DropdownField("Clinical state", Options.clinicalStates, c.clinicalState.ifBlank { "Under Treatment" }, { st ->
                     act("Clinical state updated") { Api.updateClinicalState(c.id, st) }
@@ -386,6 +389,21 @@ private fun LazyListScope.overviewTab(c: MalariaCase, session: AuthSession, busy
                 DropdownField("Microscopy slide", Options.slideStatuses, c.microscopySlideStatus.ifBlank { "Pending" }, { sl ->
                     act("Slide status updated") { Api.updateClinicalState(c.id, c.clinicalState.ifBlank { "Under Treatment" }, sl) }
                 }, Modifier.fillMaxWidth(), enabled = !busy)
+            }
+        }
+    } else if (session.canManage) {
+        item {
+            AppCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+                Text("Clinical status", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                InfoRow("Clinical state", c.clinicalState.ifBlank { "Under Treatment" }, clinicalStateColor(c.clinicalState))
+                InfoRow("Microscopy slide", c.microscopySlideStatus.ifBlank { "Pending" })
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Clinical state & slide overrides require PHC Medical Officer (Level 6) or above.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -419,6 +437,233 @@ private fun LazyListScope.overviewTab(c: MalariaCase, session: AuthSession, busy
     }
 }
 
+private fun LazyListScope.sla137Tab(
+    d: PatientDossier,
+    session: AuthSession,
+    busy: Boolean,
+    act: (String, suspend () -> Unit) -> Unit,
+) {
+    val c = d.case
+    val r = d.response137 ?: CaseResponse137(caseId = c.id)
+    val slaColor = when {
+        r.overallSlaStatus == "Completed (1-3-7)" -> Brand.Success
+        r.overallSlaStatus == "Overdue" -> Brand.Danger
+        r.overallSlaStatus.contains("Done") -> Brand.Teal
+        else -> Brand.Info
+    }
+
+    item {
+        AppCard(Modifier.padding(16.dp).fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("1–3–7 Elimination SLA", style = MaterialTheme.typography.titleMedium)
+                    Text("Day 1 Notification · Day 3 Investigation · Day 7 Focus Response", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Pill(r.overallSlaStatus, slaColor, filled = true)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(
+                    if (r.day1NotifiedAt != null) "✓ D1 <=24h" else "D1 Pending",
+                    if (r.day1WithinSla && r.day1NotifiedAt != null) Brand.Success else Brand.Warning,
+                )
+                Pill(
+                    if (r.day3InvestigatedAt != null) "✓ D3 <=72h" else "D3 Pending",
+                    if (r.day3InvestigatedAt != null && r.day3WithinSla) Brand.Success else if (r.day3InvestigatedAt != null) Brand.Warning else Color.Gray,
+                )
+                Pill(
+                    if (r.day7CompletedAt != null) "✓ D7 <=7d" else "D7 Pending",
+                    if (r.day7CompletedAt != null && r.day7WithinSla) Brand.Success else if (r.day7CompletedAt != null) Brand.Warning else Color.Gray,
+                )
+            }
+        }
+    }
+
+    // Day 1 Card
+    item {
+        var day1By by remember(r.day1NotifiedBy, session.userName) {
+            mutableStateOf(r.day1NotifiedBy.ifBlank { session.userName })
+        }
+        var day1Notes by remember(r.day1Notes) { mutableStateOf(r.day1Notes) }
+
+        AppCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Day 1 — Case Notification (<=24h)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Pill(
+                    if (r.day1NotifiedAt != null) (if (r.day1WithinSla) "Within SLA" else "Late") else "Pending",
+                    if (r.day1NotifiedAt != null && r.day1WithinSla) Brand.Success else Brand.Warning,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            InfoRow("Notified at", formatDateTime(r.day1NotifiedAt))
+            InfoRow("Notified by", r.day1NotifiedBy)
+            if (r.day1Notes.isNotBlank()) InfoRow("Notes", r.day1Notes)
+
+            if (session.canManage) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(day1By, { day1By = it }, label = { Text("Day 1 notified by") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(day1Notes, { day1Notes = it }, label = { Text("Day 1 notification notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        act("Day 1 notification updated") {
+                            Api.updateCaseResponse137(
+                                c.id,
+                                CaseResponse137Update(
+                                    day1NotifiedBy = day1By.trim(),
+                                    day1Notes = day1Notes.trim(),
+                                    markDay1Done = true,
+                                ),
+                            )
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Save Day 1 Notification")
+                }
+            }
+        }
+    }
+
+    // Day 3 Card
+    item {
+        var day3By by remember(r.day3InvestigatedBy, session.userName) {
+            mutableStateOf(r.day3InvestigatedBy.ifBlank { session.userName })
+        }
+        var travelHistory by remember(r.day3TravelHistory) {
+            mutableStateOf(r.day3TravelHistory.ifBlank { Options.travelHistoryPresets.first() })
+        }
+        var likelySource by remember(r.day3LikelySource) {
+            mutableStateOf(r.day3LikelySource)
+        }
+        var classification by remember(r.day3ClassificationConfirmed, c.caseClassification) {
+            mutableStateOf(r.day3ClassificationConfirmed.ifBlank { c.caseClassification.ifBlank { "Indigenous" } })
+        }
+        var day3Notes by remember(r.day3Notes) { mutableStateOf(r.day3Notes) }
+
+        AppCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Day 3 — Case Investigation (<=72h)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Pill(
+                    if (r.day3InvestigatedAt != null) (if (r.day3WithinSla) "Within SLA" else "Overdue") else "Pending",
+                    if (r.day3InvestigatedAt != null && r.day3WithinSla) Brand.Success else if (r.day3InvestigatedAt != null) Brand.Danger else Brand.Warning,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            InfoRow("Investigated at", formatDateTime(r.day3InvestigatedAt))
+            InfoRow("Travel history", r.day3TravelHistory)
+            InfoRow("Likely source", r.day3LikelySource)
+            InfoRow("Confirmed class", r.day3ClassificationConfirmed)
+
+            if (session.canManage) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(day3By, { day3By = it }, label = { Text("Investigated by") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                DropdownField("Travel history", Options.travelHistoryPresets, if (travelHistory in Options.travelHistoryPresets) travelHistory else Options.travelHistoryPresets.first(), { travelHistory = it }, Modifier.fillMaxWidth(), enabled = !busy)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(likelySource, { likelySource = it }, label = { Text("Likely source (e.g. Local stream / Border)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                DropdownField("Confirmed classification", Options.classifications137, if (classification in Options.classifications137) classification else "Indigenous", { classification = it }, Modifier.fillMaxWidth(), enabled = !busy)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(day3Notes, { day3Notes = it }, label = { Text("Day 3 investigation notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        act("Day 3 investigation saved") {
+                            Api.updateCaseResponse137(
+                                c.id,
+                                CaseResponse137Update(
+                                    day3InvestigatedBy = day3By.trim(),
+                                    day3TravelHistory = travelHistory.trim(),
+                                    day3LikelySource = likelySource.trim(),
+                                    day3ClassificationConfirmed = classification,
+                                    day3Notes = day3Notes.trim(),
+                                    markDay3Done = true,
+                                ),
+                            )
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Save Day 3 Investigation")
+                }
+            }
+        }
+    }
+
+    // Day 7 Card
+    item {
+        var day7By by remember(r.day7CompletedBy, session.userName) {
+            mutableStateOf(r.day7CompletedBy.ifBlank { session.userName })
+        }
+        var households by remember(r.day7RacdScreenedHouseholds) {
+            mutableStateOf(r.day7RacdScreenedHouseholds.toString())
+        }
+        var slidesOrRdts by remember(r.day7RacdSlidesOrRdts) {
+            mutableStateOf(r.day7RacdSlidesOrRdts.toString())
+        }
+        var vcActions by remember(r.day7VectorControlActions) {
+            mutableStateOf(r.day7VectorControlActions.ifBlank { "Focal IRS + LLIN check + Friday Dry Day + Temephos" })
+        }
+        var day7Notes by remember(r.day7Notes) { mutableStateOf(r.day7Notes) }
+
+        AppCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Day 7 — Focus Response & RACD (<=7d)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Pill(
+                    if (r.day7CompletedAt != null) (if (r.day7WithinSla) "Within SLA" else "Overdue") else "Pending",
+                    if (r.day7CompletedAt != null && r.day7WithinSla) Brand.Success else if (r.day7CompletedAt != null) Brand.Danger else Brand.Warning,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            InfoRow("Completed at", formatDateTime(r.day7CompletedAt))
+            InfoRow("RACD households", r.day7RacdScreenedHouseholds.toString())
+            InfoRow("RACD slides / RDTs", r.day7RacdSlidesOrRdts.toString())
+            InfoRow("Vector control", r.day7VectorControlActions)
+
+            if (session.canManage) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(day7By, { day7By = it }, label = { Text("Focus response lead") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(households, { households = it.filter(Char::isDigit) }, label = { Text("RACD households") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(slidesOrRdts, { slidesOrRdts = it.filter(Char::isDigit) }, label = { Text("Slides / RDTs") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(vcActions, { vcActions = it }, label = { Text("Focal vector control actions") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(day7Notes, { day7Notes = it }, label = { Text("Day 7 focus response notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        act("Day 7 focus response saved") {
+                            Api.updateCaseResponse137(
+                                c.id,
+                                CaseResponse137Update(
+                                    day7CompletedBy = day7By.trim(),
+                                    day7RacdScreenedHouseholds = households.toIntOrNull() ?: 0,
+                                    day7RacdSlidesOrRdts = slidesOrRdts.toIntOrNull() ?: 0,
+                                    day7VectorControlActions = vcActions.trim(),
+                                    day7Notes = day7Notes.trim(),
+                                    markDay7Done = true,
+                                ),
+                            )
+                        }
+                    },
+                    enabled = !busy,
+                    colors = ButtonDefaults.buttonColors(containerColor = Brand.IndiaGreen),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Complete Day 7 Focus Response")
+                }
+            }
+        }
+    }
+}
+
 private fun LazyListScope.carePlanTab(d: PatientDossier, session: AuthSession, onAdd: () -> Unit, act: (String, suspend () -> Unit) -> Unit) {
     val steps = d.carePlan
     item {
@@ -427,7 +672,7 @@ private fun LazyListScope.carePlanTab(d: PatientDossier, session: AuthSession, o
                 Text("Treatment timeline", style = MaterialTheme.typography.titleMedium)
                 Text("${steps.count { it.completed }} of ${steps.size} steps done", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (session.canManage) FilledTonalButton(onClick = onAdd) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text("Add step") }
+            if (session.canClinicalOverride) FilledTonalButton(onClick = onAdd) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text("Add step") }
         }
         if (steps.isNotEmpty()) ProgressBar(steps.count { it.completed }.toFloat() / steps.size, Brand.Success, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }

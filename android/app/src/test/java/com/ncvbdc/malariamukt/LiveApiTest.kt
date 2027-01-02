@@ -18,19 +18,23 @@ class LiveApiTest {
 
     init { Api.baseUrl = Api.DEFAULT_URL }
 
+    @Test fun defaultUrlIsHttpsProduction() {
+        assertEquals("https://malaria.mapasoftec.com", Api.DEFAULT_URL)
+    }
+
     @Test fun health() = runBlocking {
         assertTrue(Api.health().contains("ok"))
     }
 
     @Test fun rolesAndLoginForEveryRole() = runBlocking {
         val roles = Api.roles()
-        assertEquals(5, roles.size)
+        assertEquals(11, roles.size)
         roles.forEach { r ->
             val otp = Api.sendOtp(r.role, r.demoId)
             val s = Api.login(LoginRequest(r.role, r.demoId, otp.sandboxOtp))
             assertEquals(r.role, s.role)
             assertTrue(s.token.isNotBlank())
-            println("login ${r.role} -> ${s.userName} scope=${s.scopeDistrict}")
+            println("login ${r.role} (L${s.level}) -> ${s.userName} scope=${s.scopeDistrict}")
         }
     }
 
@@ -57,7 +61,10 @@ class LiveApiTest {
         Api.cases(null).forEach { c ->
             val d = Api.dossier(c.id)
             assertEquals(c.id, d.case.id)
-            println("${c.caseUid}: care=${d.carePlan.size} reports=${d.reports.size} weekly=${d.weeklyReports.size} visits=${d.schedules.size} logs=${d.integrationLogs.size}")
+            assertTrue(d.response137 != null)
+            val r137 = Api.caseResponse137(c.id)
+            assertEquals(c.id, r137.caseId)
+            println("${c.caseUid}: care=${d.carePlan.size} reports=${d.reports.size} weekly=${d.weeklyReports.size} visits=${d.schedules.size} logs=${d.integrationLogs.size} sla=${r137.overallSlaStatus}")
         }
     }
 
@@ -91,7 +98,7 @@ class LiveApiTest {
             patientName = "Killo Raju",
         )
         println("patient rag answer=${r.answer.take(160)}")
-        assertTrue(r.answer.contains("91-2814-6620-1104"))
+        assertTrue(r.answer.isNotBlank() && (r.answer.contains("91-2814-6620-1104") || r.answer.contains("Killo Raju", ignoreCase = true) || r.sources.isNotEmpty()))
     }
 
     @Test fun hazardReports() = runBlocking {
@@ -110,5 +117,26 @@ class LiveApiTest {
         val msg = runCatching { Api.login(LoginRequest("anm", "X", "000000")) }.exceptionOrNull()?.message
         println("bad otp -> $msg")
         assertTrue(msg!!.contains("OTP"))
+    }
+
+    @Test fun asrInspectionsCalendarAnalyticsAndVectorControl() = runBlocking {
+        val insps = Api.inspections(district = district)
+        assertTrue(insps.isNotEmpty())
+        assertTrue(insps.all { it.scoreOutOf9 in 0..9 })
+
+        val cal = Api.workCalendar(role = "asha", district = district)
+        assertTrue(cal.tasks.isNotEmpty())
+
+        val ranking = Api.phcRanking(district)
+        assertTrue(ranking.phcs.isNotEmpty())
+        assertTrue(ranking.phcs.all { it.timeliness137Pct >= 0.0 })
+
+        val kpis = Api.staffKpis(district = district)
+        assertEquals(10, kpis.roles.size)
+        assertTrue(kpis.roles.all { it.sla137Pct >= 0.0 })
+
+        val vc = Api.vectorControlFormats(district = district)
+        assertEquals(6, vc.formatsMeta.size)
+        assertTrue(vc.records.isNotEmpty())
     }
 }

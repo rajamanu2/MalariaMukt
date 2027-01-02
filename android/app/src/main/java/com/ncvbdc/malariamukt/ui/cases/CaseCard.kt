@@ -2,6 +2,8 @@ package com.ncvbdc.malariamukt.ui.cases
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +32,7 @@ import com.ncvbdc.malariamukt.ui.components.speciesColor
 import com.ncvbdc.malariamukt.ui.components.speciesShort
 import com.ncvbdc.malariamukt.ui.theme.Brand
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaseCard(c: MalariaCase, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val sColor = speciesColor(c.species)
@@ -62,7 +65,9 @@ fun CaseCard(c: MalariaCase, modifier: Modifier = Modifier, onClick: () -> Unit)
             }
         }
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val dis = c.diseaseType.ifBlank { "Malaria" }
+            Pill(dis, if (dis == "Malaria") Brand.Navy else Brand.Teal, filled = dis != "Malaria")
             Pill(c.clinicalState.ifBlank { "Under Treatment" }, clinicalStateColor(c.clinicalState))
             Pill(c.testType, MaterialTheme.colorScheme.primary)
             Pill(c.caseClassification, MaterialTheme.colorScheme.secondary)

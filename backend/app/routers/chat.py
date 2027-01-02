@@ -15,6 +15,11 @@ class ChatRequest(BaseModel):
     top_k: int = Field(default=4, ge=1, le=8)
     abha_id: str | None = None
     patient_name: str | None = None
+    doc_id: int | None = None
+    lang_code: str = "en"
+    role: str = "citizen"
+    current_screen: str = ""
+    disease: str | None = None
 
 
 @router.get("/sources")
@@ -25,11 +30,16 @@ def get_chat_sources() -> dict:
 
 @router.post("")
 def post_chat(req: ChatRequest, db: Session = Depends(get_db)) -> dict:
-    """Answer user questions using RAG over context/ + knowledge_base/ + patient folder + live DB stats."""
+    """Answer user questions using LangGraph + hybrid RAG over context/ + knowledge_base/ + patient folder + live DB stats."""
     return answer_query(
         req.message,
         db=db,
         top_k=req.top_k,
         abha_id=req.abha_id,
         patient_name=req.patient_name,
+        doc_id=req.doc_id,
+        lang_code=req.lang_code,
+        role=req.role,
+        current_screen=req.current_screen,
+        disease=req.disease,
     )

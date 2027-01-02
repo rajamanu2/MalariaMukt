@@ -54,6 +54,7 @@ fun CasesScreen(session: AuthSession, onOpenCase: (Int) -> Unit, onNewCase: () -
         if (session.isCitizen) Api.cases(abhaId = session.identifier) else Api.cases(session.scopeDistrict)
     }
     var query by rememberSaveable { mutableStateOf("") }
+    var diseaseFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var species by rememberSaveable { mutableStateOf<String?>(null) }
     var state by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -89,9 +90,10 @@ fun CasesScreen(session: AuthSession, onOpenCase: (Int) -> Unit, onNewCase: () -
         PullToRefreshBox(isRefreshing = res.refreshing, onRefresh = res.reload, modifier = Modifier.padding(pad).fillMaxSize()) {
             ResourceContent(res) { all ->
                 val filtered = all.filter { c ->
-                    (species == null || c.species == species) &&
+                    (diseaseFilter == null || c.diseaseType.ifBlank { "Malaria" } == diseaseFilter) &&
+                        (species == null || c.species == species) &&
                         (state == null || c.clinicalState == state) &&
-                        (query.isBlank() || listOf(c.patientName, c.caseUid, c.village, c.block, c.abhaId).any { it.contains(query.trim(), ignoreCase = true) })
+                        (query.isBlank() || listOf(c.patientName, c.caseUid, c.village, c.block, c.abhaId, c.diseaseType).any { it.contains(query.trim(), ignoreCase = true) })
                 }.sortedByDescending { it.createdAt }
 
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -111,6 +113,19 @@ fun CasesScreen(session: AuthSession, onOpenCase: (Int) -> Unit, onNewCase: () -
                             ),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                         )
+                    }
+                    item {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item { FilterChip(selected = diseaseFilter == null, onClick = { diseaseFilter = null }, label = { Text("All diseases (${all.size})") }) }
+                            items(Options.diseases) { dis ->
+                                val count = all.count { it.diseaseType.ifBlank { "Malaria" } == dis }
+                                FilterChip(
+                                    selected = diseaseFilter == dis,
+                                    onClick = { diseaseFilter = if (diseaseFilter == dis) null else dis },
+                                    label = { Text(if (count > 0) "$dis ($count)" else dis) },
+                                )
+                            }
+                        }
                     }
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -18,15 +18,28 @@ const STATE_BADGE: Record<string, string> = {
   Referred: "bg-[#FEE2E2] text-[#BA1A1A]",
 };
 
+const DISEASE_FILTER_OPTIONS = [
+  "Malaria",
+  "Dengue",
+  "Chikungunya",
+  "Yellow Fever",
+  "Japanese Encephalitis (JE/AES)",
+  "Lymphatic Filariasis",
+  "Kala-Azar",
+  "Zika",
+  "Diarrhea (ADD)",
+];
+
 export function IhipQueueView({ district, session, summary, onRefresh }: Props) {
-  const isLocalRole = session.role === "anm" || session.role === "phc_mo";
+  const isLocalRole = session.role !== "citizen" && session.level <= 6;
+  const hasBlockFilter =
+    isLocalRole && !!session.block && session.block !== "All Blocks" && session.block !== "All Blocks (ASR)";
   const [tab, setTab] = useState<"ALL" | "M1" | "M2" | "M4">(
     session.role === "phc_mo" ? "M2" : "ALL"
   );
-  const [blockScoped, setBlockScoped] = useState<boolean>(
-    isLocalRole && session.block !== "All Blocks"
-  );
+  const [blockScoped, setBlockScoped] = useState<boolean>(hasBlockFilter);
   const [classificationFilter, setClassificationFilter] = useState("");
+  const [diseaseFilter, setDiseaseFilter] = useState("");
   const [cases, setCases] = useState<MalariaCase[]>([]);
   const [dossierCaseId, setDossierCaseId] = useState<number | null>(null);
 
@@ -36,11 +49,13 @@ export function IhipQueueView({ district, session, summary, onRefresh }: Props) 
       ihip_form?: string;
       district?: string;
       block?: string;
+      disease_type?: string;
     } = {};
     if (classificationFilter) params.classification = classificationFilter;
+    if (diseaseFilter) params.disease_type = diseaseFilter;
     if (tab === "M1" || tab === "M2") params.ihip_form = tab;
     if (district) params.district = district;
-    if (blockScoped && session.block && session.block !== "All Blocks") {
+    if (blockScoped && hasBlockFilter) {
       params.block = session.block;
     }
     const rows = await api.listCases(params);
@@ -49,7 +64,7 @@ export function IhipQueueView({ district, session, summary, onRefresh }: Props) 
 
   useEffect(() => {
     loadCases();
-  }, [tab, classificationFilter, summary, district, blockScoped]);
+  }, [tab, classificationFilter, diseaseFilter, summary, district, blockScoped]);
 
   const handleLogDose = async (caseId: number) => {
     await api.logFollowup(caseId, false);
@@ -84,7 +99,7 @@ export function IhipQueueView({ district, session, summary, onRefresh }: Props) 
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isLocalRole && session.block !== "All Blocks" && (
+          {hasBlockFilter && (
             <button
               type="button"
               onClick={() => setBlockScoped((b) => !b)}
@@ -97,6 +112,20 @@ export function IhipQueueView({ district, session, summary, onRefresh }: Props) 
               {blockScoped ? `Mandal: ${session.block} (Filtered)` : "Showing All District"}
             </button>
           )}
+
+          <select
+            aria-label="Filter by Disease"
+            value={diseaseFilter}
+            onChange={(e) => setDiseaseFilter(e.target.value)}
+            className="rounded-lg border border-[#94A3B8] bg-white px-3 py-2 text-xs font-semibold text-[#1B3A6B]"
+          >
+            <option value="">All Diseases</option>
+            {DISEASE_FILTER_OPTIONS.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
 
           <select
             aria-label="Filter by Case Classification"
@@ -169,6 +198,15 @@ export function IhipQueueView({ district, session, summary, onRefresh }: Props) 
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-bold text-[#1B3A6B]">{c.case_uid}</span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                            !c.disease_type || c.disease_type === "Malaria"
+                              ? "bg-[#E8EEF7] text-[#1B3A6B]"
+                              : "bg-[#FCE7F3] text-[#9D174D]"
+                          }`}
+                        >
+                          {c.disease_type || "Malaria"}
+                        </span>
                         <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-bold text-[#1B3A6B]">
                           {c.ihip_form_type} ({c.ihip_sync_status})
                         </span>

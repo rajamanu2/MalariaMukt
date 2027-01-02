@@ -1,9 +1,9 @@
 {
-    "published_at":  "2026-12-29T10:15:24Z",
-    "apk_url":  "/MalariaMukt-v1.7.1.apk",
-    "release_notes":  "v1.7.1: Added Back button in Health Vault, instant update checks on app resume, clickable App Updates row, and faster 15-min background update push notifications.",
-    "version_name":  "1.7.1",
-    "force_update":  false,
-    "version_code":  9,
-    "play_store_url":  "https://play.google.com/store/apps/details?id=com.ncvbdc.malariamukt"
+  "version_code": 29,
+  "version_name": "2.16.0",
+  "apk_url": "/MalariaMukt-v2.16.0.apk",
+  "play_store_url": "https://play.google.com/store/apps/details?id=com.ncvbdc.malariamukt",
+  "force_update": false,
+  "published_at": "2026-12-30T19:30:00Z",
+  "release_notes": "v2.16.0: Role- & Hierarchy-Scoped Voice Agent across all logins (Citizen ABHA L0, ASHA/ANM/MPHW L1-L2, HS/MTS/MPHEO L3-L5, PHC MO L6, DVBD/DMO/DM&HO L7-L8, State NCVBDC) with live jurisdiction-scoped operational briefings, role-specific quick actions, and hands-free staff module navigation over binary PCM16 Gemini Live."
 }

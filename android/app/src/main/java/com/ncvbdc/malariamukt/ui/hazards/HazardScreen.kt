@@ -112,7 +112,11 @@ private fun hazardStatusColor(status: String): Color = when (status) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun HazardScreen(session: AuthSession, onBack: (() -> Unit)?) {
+fun HazardScreen(
+    session: AuthSession,
+    onBack: (() -> Unit)?,
+    autoCameraTrigger: Int = 0,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val str = LocalStrings.current
@@ -155,6 +159,20 @@ fun HazardScreen(session: AuthSession, onBack: (() -> Unit)?) {
             cameraLauncher.launch(uri)
         } else {
             scope.launch { snackbar.showSnackbar("Camera permission needed to take a live photo") }
+        }
+    }
+
+    LaunchedEffect(autoCameraTrigger) {
+        if (autoCameraTrigger > 0) {
+            mode = 0
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                val uri = createCameraUri(context, "hazard")
+                cameraTempUri = uri
+                cameraLauncher.launch(uri)
+            } else {
+                cameraPermLauncher.launch(Manifest.permission.CAMERA)
+            }
         }
     }
 

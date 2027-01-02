@@ -5,9 +5,14 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,12 +30,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,12 +73,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.ncvbdc.malariamukt.data.Api
 import com.ncvbdc.malariamukt.data.AuthSession
 import com.ncvbdc.malariamukt.data.Options
+import com.ncvbdc.malariamukt.data.VaultAnalysisDetail
 import com.ncvbdc.malariamukt.data.VaultDocument
 import com.ncvbdc.malariamukt.i18n.LocalStrings
 import com.ncvbdc.malariamukt.ui.components.AppCard
@@ -95,12 +108,19 @@ private data class PendingDoc(val uri: Uri, val fileName: String, val mimeType: 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VaultScreen(session: AuthSession, onAskAi: () -> Unit, onBack: (() -> Unit)? = null) {
+fun VaultScreen(
+    session: AuthSession,
+    onAskAi: () -> Unit,
+    onAnalyzeInAi: (Int) -> Unit = {},
+    onBack: (() -> Unit)? = null,
+    autoUploadTrigger: Int = 0,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val str = LocalStrings.current
     val snackbar = remember { SnackbarHostState() }
     var selectedFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedDocKey by remember { mutableStateOf<String?>(null) }
     var pendingDoc by remember { mutableStateOf<PendingDoc?>(null) }
     var optimisticDocs by remember { mutableStateOf<List<VaultDocument>>(emptyList()) }
     var invalidAlertDoc by remember { mutableStateOf<VaultDocument?>(null) }
@@ -131,6 +151,12 @@ fun VaultScreen(session: AuthSession, onAskAi: () -> Unit, onBack: (() -> Unit)?
             val name = resolveFileName(context, uri, "report_upload")
             val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
             pendingDoc = PendingDoc(uri, name, mime)
+        }
+    }
+
+    LaunchedEffect(autoUploadTrigger) {
+        if (autoUploadTrigger > 0) {
+            galleryLauncher.launch("*/*")
         }
     }
 
@@ -264,9 +290,20 @@ fun VaultScreen(session: AuthSession, onAskAi: () -> Unit, onBack: (() -> Unit)?
                         }
 
                         items(shown, key = { "${it.source}_${it.id}" }) { doc ->
+                            val docKey = "${doc.source}_${doc.id}"
                             VaultDocCard(
                                 doc = doc,
-                                onAskAi = onAskAi,
+                                selected = selectedDocKey == docKey,
+                                onSelect = {
+                                    selectedDocKey = if (selectedDocKey == docKey) null else docKey
+                                },
+                                onAnalyzeInAi = {
+                                    if (doc.source == "vault" && doc.id > 0) {
+                                        onAnalyzeInAi(doc.id)
+                                    } else {
+                                        onAskAi()
+                                    }
+                                },
                                 onDelete = if (doc.source == "vault") {
                                     {
                                         busy = true
@@ -362,12 +399,56 @@ fun VaultScreen(session: AuthSession, onAskAi: () -> Unit, onBack: (() -> Unit)?
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VaultDocCard(doc: VaultDocument, onAskAi: () -> Unit, onDelete: (() -> Unit)?) {
+private fun VaultDocCard(
+    doc: VaultDocument,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onAnalyzeInAi: () -> Unit,
+    onDelete: (() -> Unit)?,
+) {
     val isImage = doc.contentType.startsWith("image/", ignoreCase = true) ||
         doc.fileName.lowercase().let { it.endsWith(".jpg") || it.endsWith(".jpeg") || it.endsWith(".png") }
+    val scope = rememberCoroutineScope()
+    var analysisExpanded by remember { mutableStateOf(false) }
+    var analysisLoading by remember { mutableStateOf(false) }
+    var analysisError by remember { mutableStateOf<String?>(null) }
+    var analysisDetail by remember { mutableStateOf<VaultAnalysisDetail?>(null) }
 
-    AppCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()) {
+    fun toggleDetailedAnalysis() {
+        if (analysisExpanded) {
+            analysisExpanded = false
+            return
+        }
+        analysisExpanded = true
+        if (analysisDetail == null && !analysisLoading && doc.source == "vault" && doc.id > 0) {
+            analysisLoading = true
+            analysisError = null
+            scope.launch {
+                try {
+                    analysisDetail = Api.vaultDocumentAnalysis(doc.id)
+                } catch (e: Exception) {
+                    analysisError = e.message ?: "Unable to load detailed analysis."
+                }
+                analysisLoading = false
+            }
+        }
+    }
+
+    val cardModifier = Modifier
+        .padding(horizontal = 16.dp, vertical = 6.dp)
+        .fillMaxWidth()
+        .then(
+            if (selected) {
+                Modifier.border(2.dp, Brand.Royal, MaterialTheme.shapes.large)
+            } else {
+                Modifier
+            }
+        )
+        .clickable { onSelect() }
+
+    AppCard(cardModifier) {
         Row(verticalAlignment = Alignment.Top) {
             if (isImage && doc.fileUrl.isNotBlank()) {
                 NetworkPhoto(
@@ -383,7 +464,7 @@ private fun VaultDocCard(doc: VaultDocument, onAskAi: () -> Unit, onDelete: (() 
                 Text(doc.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("${doc.fileName} · ${formatDate(doc.createdAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Pill(doc.folder, Brand.Navy)
                     if (doc.aiRiskLevel.isNotBlank()) {
                         val pillLabel = when (doc.aiRiskLevel.lowercase()) {
@@ -394,6 +475,7 @@ private fun VaultDocCard(doc: VaultDocument, onAskAi: () -> Unit, onDelete: (() 
                         Pill(pillLabel, riskColor(doc.aiRiskLevel))
                     }
                     if (doc.syncedToRag) Pill(LocalStrings.current.syncedToRag, Brand.IndiaGreen)
+                    if (selected) Pill("Selected", Brand.Royal, filled = true)
                 }
             }
         }
@@ -411,12 +493,26 @@ private fun VaultDocCard(doc: VaultDocument, onAskAi: () -> Unit, onDelete: (() 
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(onClick = onAskAi, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (doc.source == "vault" && doc.id > 0) {
+                OutlinedButton(
+                    onClick = ::toggleDetailedAnalysis,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        if (analysisExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        null,
+                        Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Detailed AI Analysis", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            FilledTonalButton(onClick = onAnalyzeInAi, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                 Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(LocalStrings.current.askAiAboutThis)
+                Text("Analyze in AI Chat", style = MaterialTheme.typography.labelMedium)
             }
             Spacer(Modifier.weight(1f))
             if (onDelete != null) {
@@ -425,7 +521,120 @@ private fun VaultDocCard(doc: VaultDocument, onAskAi: () -> Unit, onDelete: (() 
                 }
             }
         }
+
+        AnimatedVisibility(visible = analysisExpanded) {
+            Column(Modifier.padding(top = 12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (analysisLoading) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Analyzing report metrics & clinical guidance…", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (analysisError != null) {
+                    Text(analysisError ?: "", style = MaterialTheme.typography.bodySmall, color = Brand.Danger)
+                } else if (analysisDetail != null) {
+                    val detail = analysisDetail!!
+                    val rm = detail.riskMetrics
+                    val rx = detail.prescription
+
+                    // Risk Metrics & Clinical Summary Drawer
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = riskColor(rm.riskLevel).copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, riskColor(rm.riskLevel).copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Pill("${rm.riskLevel} Risk", riskColor(rm.riskLevel), filled = true)
+                                Pill("Urgency: ${rm.urgency}", Brand.Navy)
+                                if (rm.speciesStatus.isNotBlank()) {
+                                    Pill(rm.speciesStatus, speciesColorOrDefault(rm.speciesStatus))
+                                }
+                            }
+                            if (rm.biomarkers.isNotEmpty()) {
+                                Text("Biomarkers", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    rm.biomarkers.forEach { bm -> Pill(bm, Brand.Info) }
+                                }
+                            }
+                            if (rm.redFlags.isNotEmpty()) {
+                                Text("Red Flags", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = Brand.Danger)
+                                rm.redFlags.forEach { rf ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Filled.Warning, null, tint = Brand.Danger, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(rf, style = MaterialTheme.typography.bodySmall, color = Brand.Danger)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Distinctive Prescription Card (ONLY when applicable == true)
+                    if (rx.applicable) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Brand.Teal.copy(alpha = 0.10f),
+                            border = BorderStroke(1.2.dp, Brand.Teal.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Medication, null, tint = Brand.Teal, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Prescription Guidance", style = MaterialTheme.typography.titleSmall, color = Brand.Teal, fontWeight = FontWeight.Bold)
+                                }
+                                if (rx.regimen.isNotBlank()) {
+                                    Text(rx.regimen, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                                if (rx.dosageSummary.isNotBlank()) {
+                                    Text(rx.dosageSummary, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (rx.safetyChecks.isNotEmpty()) {
+                                    rx.safetyChecks.forEach { chk ->
+                                        Text("• Safety: $chk", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // What should be done checklist
+                    if (detail.whatShouldBeDone.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Science, null, tint = Brand.Royal, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("What should be done", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                                detail.whatShouldBeDone.forEach { step ->
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Icon(Icons.Filled.CheckCircle, null, tint = Brand.IndiaGreen, modifier = Modifier.size(15.dp).padding(top = 2.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(TextSanitizer.cleanUserText(step), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+}
+
+private fun speciesColorOrDefault(species: String): Color = when {
+    species.contains("falciparum", true) -> Brand.Pf
+    species.contains("vivax", true) -> Brand.Pv
+    species.contains("mixed", true) -> Brand.Mixed
+    species.contains("negative", true) -> Brand.Negative
+    else -> Brand.Royal
 }
 
 @Composable

@@ -17,6 +17,7 @@ export interface MalariaCase {
   latitude: number;
   longitude: number;
   dpdp_consent_given: boolean;
+  disease_type?: string;
   test_type: string;
   species: string;
   microscopy_slide_status: string;
@@ -92,6 +93,7 @@ export interface CDSSRecommendation {
 export interface RoleInfo {
   role: string;
   level: number;
+  level_label: string;
   title: string;
   title_hi: string;
   title_te: string;
@@ -100,12 +102,14 @@ export interface RoleInfo {
   demo_id: string;
   demo_name: string;
   default_block: string;
+  accountability_summary: string;
 }
 
 export interface AuthSession {
   token: string;
   role: string;
   level: number;
+  level_label?: string;
   role_title: string;
   user_name: string;
   identifier: string;
@@ -228,6 +232,52 @@ export interface AiScanResult {
   proposed_visits: ProposedVisit[];
 }
 
+export interface CaseResponse137 {
+  id: number;
+  case_id: number;
+  day1_notified_at: string | null;
+  day1_notified_by: string;
+  day1_within_sla: boolean;
+  day1_notes: string;
+  day3_investigated_at: string | null;
+  day3_investigated_by: string;
+  day3_travel_history: string;
+  day3_likely_source: string;
+  day3_classification_confirmed: string;
+  day3_within_sla: boolean;
+  day3_notes: string;
+  day7_completed_at: string | null;
+  day7_completed_by: string;
+  day7_racd_screened_households: number;
+  day7_racd_slides_or_rdts: number;
+  day7_vector_control_actions: string;
+  day7_within_sla: boolean;
+  day7_notes: string;
+  overall_sla_status: string;
+  updated_at: string;
+}
+
+export interface CaseResponse137Update {
+  day1_notified_at?: string | null;
+  day1_notified_by?: string | null;
+  day1_notes?: string | null;
+  day3_investigated_at?: string | null;
+  day3_investigated_by?: string | null;
+  day3_travel_history?: string | null;
+  day3_likely_source?: string | null;
+  day3_classification_confirmed?: "" | "Indigenous" | "Imported" | "Relapse" | null;
+  day3_notes?: string | null;
+  day7_completed_at?: string | null;
+  day7_completed_by?: string | null;
+  day7_racd_screened_households?: number | null;
+  day7_racd_slides_or_rdts?: number | null;
+  day7_vector_control_actions?: string | null;
+  day7_notes?: string | null;
+  mark_day1_done?: boolean;
+  mark_day3_done?: boolean;
+  mark_day7_done?: boolean;
+}
+
 export interface PatientDossier {
   case: MalariaCase;
   care_plan: CarePlanStep[];
@@ -235,6 +285,7 @@ export interface PatientDossier {
   weekly_reports: WeeklyReport[];
   integration_logs: IntegrationLog[];
   schedules: ScheduledVisit[];
+  response_137: CaseResponse137;
 }
 
 const json = async <T>(res: Response): Promise<T> => {
@@ -353,6 +404,778 @@ export interface HazardStatusUpdate {
   resolution_notes?: string;
 }
 
+export interface FieldInspection {
+  id: number;
+  inspection_uid: string;
+  district: string;
+  block: string;
+  phc_name: string;
+  sub_center: string;
+  village: string;
+  inspector_role: string;
+  inspector_name: string;
+  inspected_staff_role: string;
+  inspected_staff_name: string;
+  inspection_date: string;
+  household_coverage_ok: boolean;
+  fever_surveillance_ok: boolean;
+  testing_ok: boolean;
+  treatment_ok: boolean;
+  followup_ok: boolean;
+  llin_ok: boolean;
+  irs_ok: boolean;
+  registers_ok: boolean;
+  reporting_ok: boolean;
+  score_out_of_9: number;
+  compliance_pct: number;
+  observations: string;
+  corrective_action: string;
+  status: "Compliant" | "Needs Action" | "Critical Gap" | string;
+  created_at: string;
+}
+
+export interface FieldInspectionCreate {
+  district?: string;
+  block: string;
+  phc_name: string;
+  sub_center?: string;
+  village?: string;
+  inspector_role: string;
+  inspector_name: string;
+  inspected_staff_role: string;
+  inspected_staff_name?: string;
+  inspection_date?: string;
+  household_coverage_ok: boolean;
+  fever_surveillance_ok: boolean;
+  testing_ok: boolean;
+  treatment_ok: boolean;
+  followup_ok: boolean;
+  llin_ok: boolean;
+  irs_ok: boolean;
+  registers_ok: boolean;
+  reporting_ok: boolean;
+  observations?: string;
+  corrective_action?: string;
+}
+
+export interface FieldInspectionUpdate {
+  household_coverage_ok?: boolean;
+  fever_surveillance_ok?: boolean;
+  testing_ok?: boolean;
+  treatment_ok?: boolean;
+  followup_ok?: boolean;
+  llin_ok?: boolean;
+  irs_ok?: boolean;
+  registers_ok?: boolean;
+  reporting_ok?: boolean;
+  observations?: string;
+  corrective_action?: string;
+  status?: "Compliant" | "Needs Action" | "Critical Gap";
+}
+
+export interface WorkCalendarTask {
+  id: number;
+  task_uid: string;
+  role: string;
+  cadence: "Daily" | "Weekly" | "Monthly" | string;
+  title: string;
+  description: string;
+  scheduled_day_hint: string;
+  due_date: string;
+  district: string;
+  block: string;
+  sub_center: string;
+  status: "Pending" | "In Progress" | "Completed" | "Overdue" | string;
+  priority: "Normal" | "High" | "Critical" | string;
+  completed_by: string;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface WorkCalendarAlert {
+  task_id: number;
+  task_uid: string;
+  role: string;
+  cadence: string;
+  title: string;
+  due_date: string;
+  scheduled_day_hint: string;
+  status: string;
+  priority: string;
+  block: string;
+}
+
+export interface WorkCalendarResponse {
+  role: string;
+  pending_alerts_count: number;
+  overdue_count: number;
+  cadence_summary: Record<"Daily" | "Weekly" | "Monthly", number>;
+  tasks: WorkCalendarTask[];
+  alerts: WorkCalendarAlert[];
+}
+
+export interface WorkCalendarTaskCreate {
+  role: string;
+  cadence: "Daily" | "Weekly" | "Monthly";
+  title: string;
+  description?: string;
+  scheduled_day_hint?: string;
+  due_date?: string;
+  district?: string;
+  block?: string;
+  sub_center?: string;
+  status?: "Pending" | "In Progress" | "Completed" | "Overdue";
+  priority?: "Normal" | "High" | "Critical";
+}
+
+export interface WorkCalendarTaskUpdate {
+  status: "Pending" | "In Progress" | "Completed" | "Overdue";
+  completed_by?: string;
+}
+
+export interface PhcRankingRow {
+  rank: number;
+  phc_name: string;
+  block: string;
+  district: string;
+  composite_score: number;
+  surveillance_coverage_pct: number;
+  testing_quality_pct: number;
+  treatment_quality_pct: number;
+  timeliness_137_pct: number;
+  vector_control_pct: number;
+  mortality_zero_score: number;
+  cases_tested: number;
+  positives: number;
+  tpr_pct: number;
+  trend_label: string;
+  evaluation_note: string;
+}
+
+export interface PhcRankingResponse {
+  district: string;
+  methodology_note: string;
+  phcs: PhcRankingRow[];
+}
+
+export interface StaffKpiMetric {
+  metric: string;
+  target: number;
+  actual: number;
+  unit: string;
+  status: "On Track" | "Watch" | "Action Needed" | string;
+}
+
+export interface StaffRoleKpis {
+  role: string;
+  level: number;
+  title: string;
+  composite_score: number;
+  sla_137_pct: number;
+  inspection_avg_score: number;
+  pending_tasks: number;
+  kpis: StaffKpiMetric[];
+}
+
+export interface StaffKpisResponse {
+  district: string;
+  evaluation_principle: string;
+  roles: StaffRoleKpis[];
+}
+
+export interface VectorControlFormatMeta {
+  format_code: "VC1" | "VC2" | "VC3" | "VC4" | "VC5" | "VC6" | string;
+  format_title: string;
+  frequency: string;
+  responsible_roles: string[];
+  description: string;
+}
+
+export interface VectorControlLog {
+  id: number;
+  record_uid: string;
+  format_code: string;
+  format_title: string;
+  district: string;
+  block: string;
+  phc_name: string;
+  village: string;
+  reporting_period: string;
+  target_units: number;
+  covered_units: number;
+  coverage_pct: number;
+  dry_day_observed: boolean;
+  larvicide_used: string;
+  llin_distributed: number;
+  irs_rooms_sprayed: number;
+  submitted_by: string;
+  submitted_role: string;
+  remarks: string;
+  created_at: string;
+}
+
+export interface VectorControlFormatsResponse {
+  formats_meta: VectorControlFormatMeta[];
+  records: VectorControlLog[];
+}
+
+export interface VectorControlLogCreate {
+  format_code: "VC1" | "VC2" | "VC3" | "VC4" | "VC5" | "VC6";
+  district?: string;
+  block: string;
+  phc_name?: string;
+  village?: string;
+  reporting_period?: string;
+  target_units: number;
+  covered_units: number;
+  dry_day_observed: boolean;
+  larvicide_used?: string;
+  llin_distributed?: number;
+  irs_rooms_sprayed?: number;
+  submitted_by?: string;
+  submitted_role?: string;
+  remarks?: string;
+}
+
+// 1. Governance: 12-Point Monthly District Review & Corrective Actions
+export interface MonthlyReviewAgendaItem {
+  point_number: number;
+  title: string;
+  status: string;
+  metric_summary: string;
+  details: string;
+  action_required: string;
+}
+
+export interface MonthlyDistrictReview {
+  district: string;
+  review_period: string;
+  generated_at: string;
+  mandate_reference: string;
+  total_points: number;
+  agenda_items: MonthlyReviewAgendaItem[];
+  printable_summary: string;
+}
+
+export interface CorrectiveAction {
+  id: number;
+  action_uid: string;
+  district: string;
+  phc: string;
+  block: string;
+  observation: string;
+  assigned_to: string;
+  due_date: string;
+  status: "Open" | "In Progress" | "Closed" | string;
+  closure_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CorrectiveActionCreate {
+  district?: string;
+  phc?: string;
+  block?: string;
+  observation: string;
+  assigned_to: string;
+  due_date?: string;
+  status?: "Open" | "In Progress" | "Closed";
+  closure_notes?: string;
+}
+
+export interface CorrectiveActionUpdate {
+  observation?: string;
+  assigned_to?: string;
+  phc?: string;
+  block?: string;
+  due_date?: string;
+  status?: "Open" | "In Progress" | "Closed";
+  closure_notes?: string;
+}
+
+// 2. Households: Master Register & Fortnightly Active Surveillance
+export interface HouseholdRecord {
+  id: number;
+  household_uid: string;
+  district: string;
+  block: string;
+  village: string;
+  habitation: string;
+  head_of_household: string;
+  members_count: number;
+  llin_distributed: number;
+  llin_sleeping_verified: boolean;
+  last_fortnightly_survey_date: string;
+  fever_cases_found: number;
+  missed_habitation: boolean;
+  surveyed_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HouseholdCreate {
+  district?: string;
+  block?: string;
+  village: string;
+  habitation: string;
+  head_of_household: string;
+  members_count?: number;
+  llin_distributed?: number;
+  llin_sleeping_verified?: boolean;
+  last_fortnightly_survey_date?: string;
+  fever_cases_found?: number;
+  missed_habitation?: boolean;
+  surveyed_by?: string;
+}
+
+export interface HouseholdUpdate {
+  district?: string;
+  block?: string;
+  village?: string;
+  habitation?: string;
+  head_of_household?: string;
+  members_count?: number;
+  llin_distributed?: number;
+  llin_sleeping_verified?: boolean;
+  last_fortnightly_survey_date?: string;
+  fever_cases_found?: number;
+  missed_habitation?: boolean;
+  surveyed_by?: string;
+}
+
+export interface MissedHabitationItem {
+  id: number;
+  household_uid: string;
+  block: string;
+  village: string;
+  habitation: string;
+  head_of_household: string;
+  last_fortnightly_survey_date: string;
+}
+
+export interface HouseholdSummary {
+  district: string;
+  block: string;
+  total_households: number;
+  surveyed_households: number;
+  fortnightly_coverage_pct: number;
+  missed_habitations_count: number;
+  missed_habitations: MissedHabitationItem[];
+  total_llin_distributed: number;
+  llin_sleeping_verified_count: number;
+  actual_llin_sleeping_pct: number;
+  total_fever_cases_found: number;
+  advisory_reference: string;
+}
+
+// 3. Urgent Escalations & Severe Case / Death Audit
+export interface UrgentEscalation {
+  id: number;
+  escalation_uid: string;
+  severity: "Severe Malaria" | "Malaria Death" | "Unusual Cluster" | string;
+  district: string;
+  block: string;
+  phc: string;
+  village: string;
+  patient_name: string;
+  case_uid: string;
+  danger_signs: string;
+  reported_by: string;
+  escalated_to: string;
+  status: "Open" | "Acknowledged" | "Resolved" | string;
+  audit_findings: string;
+  referral_facility: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UrgentEscalationCreate {
+  severity: "Severe Malaria" | "Malaria Death" | "Unusual Cluster";
+  district?: string;
+  block?: string;
+  phc?: string;
+  village?: string;
+  patient_name?: string;
+  case_uid?: string;
+  danger_signs?: string;
+  reported_by?: string;
+  escalated_to?: string;
+  status?: "Open" | "Acknowledged" | "Resolved";
+  audit_findings?: string;
+  referral_facility?: string;
+}
+
+export interface UrgentEscalationUpdate {
+  severity?: "Severe Malaria" | "Malaria Death" | "Unusual Cluster";
+  escalated_to?: string;
+  status?: "Open" | "Acknowledged" | "Resolved";
+  danger_signs?: string;
+  audit_findings?: string;
+  referral_facility?: string;
+}
+
+// 4. PHC Microplans & 5-Year Seasonal Trends
+export interface PhcMicroplan {
+  id: number;
+  microplan_uid: string;
+  district: string;
+  phc: string;
+  subunit: string;
+  block: string;
+  high_risk_villages_count: number;
+  priority_villages: string;
+  monthly_fever_target: number;
+  monthly_rdt_target: number;
+  irs_round1_date: string;
+  irs_round2_date: string;
+  llin_target: number;
+  status: "Draft" | "Approved" | "Active" | string;
+  prepared_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PhcMicroplanCreate {
+  district?: string;
+  phc: string;
+  subunit?: string;
+  block?: string;
+  high_risk_villages_count?: number;
+  priority_villages: string | string[];
+  monthly_fever_target?: number;
+  monthly_rdt_target?: number;
+  irs_round1_date?: string;
+  irs_round2_date?: string;
+  llin_target?: number;
+  status?: "Draft" | "Approved" | "Active";
+  prepared_by?: string;
+}
+
+export interface PhcMicroplanUpdate {
+  subunit?: string;
+  block?: string;
+  high_risk_villages_count?: number;
+  priority_villages?: string | string[];
+  monthly_fever_target?: number;
+  monthly_rdt_target?: number;
+  irs_round1_date?: string;
+  irs_round2_date?: string;
+  llin_target?: number;
+  status?: "Draft" | "Approved" | "Active";
+  prepared_by?: string;
+}
+
+export interface SeasonalMonthPoint {
+  month: string;
+  y2022: number;
+  y2023: number;
+  y2024: number;
+  y2025: number;
+  y2026: number;
+  season: string;
+}
+
+export interface ForestFringeVillage {
+  village: string;
+  block: string;
+  phc: string;
+  api_per_1000: number;
+  dominant_vector: string;
+  risk_tier: string;
+  priority_action: string;
+}
+
+export interface SeasonalTrendsResponse {
+  district: string;
+  years: number[];
+  annual_totals: Record<string, number>;
+  five_year_reduction_pct: number;
+  monthly_trends: SeasonalMonthPoint[];
+  monsoon_surge_summary: {
+    peak_months: string;
+    monsoon_share_pct: number;
+    irs_round1_window: string;
+    irs_round2_window: string;
+    advisory: string;
+  };
+  high_risk_forest_fringe_villages: ForestFringeVillage[];
+  active_microplans_count: number;
+  total_high_risk_villages_planned: number;
+}
+
+// 5. Extended Logistics, Spray Equipment & Manpower Indents
+export interface LogisticsIndent {
+  id: number;
+  indent_uid: string;
+  district: string;
+  category:
+    | "IRS Insecticide"
+    | "Spray Pumps & PPE"
+    | "IEC/BCC Materials"
+    | "Lab & Transport"
+    | "Manpower Vacancy"
+    | string;
+  item_name: string;
+  phc: string;
+  block: string;
+  current_qty: number;
+  required_qty: number;
+  urgency: "Normal" | "Urgent" | "Critical" | string;
+  escalated_to: "DM&HO" | "ITDA PO" | "DMO" | string;
+  status: "Pending" | "Approved" | "Dispatched" | string;
+  remarks: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LogisticsIndentCreate {
+  district?: string;
+  category:
+    | "IRS Insecticide"
+    | "Spray Pumps & PPE"
+    | "IEC/BCC Materials"
+    | "Lab & Transport"
+    | "Manpower Vacancy";
+  item_name: string;
+  phc?: string;
+  block?: string;
+  current_qty?: number;
+  required_qty?: number;
+  urgency?: "Normal" | "Urgent" | "Critical";
+  escalated_to?: "DM&HO" | "ITDA PO" | "DMO";
+  status?: "Pending" | "Approved" | "Dispatched";
+  remarks?: string;
+}
+
+export interface LogisticsIndentUpdate {
+  current_qty?: number;
+  required_qty?: number;
+  urgency?: "Normal" | "Urgent" | "Critical";
+  escalated_to?: "DM&HO" | "ITDA PO" | "DMO";
+  status?: "Pending" | "Approved" | "Dispatched";
+  remarks?: string;
+}
+
+// 6. Cross-Notification & Private Facility Reporting
+export interface CrossNotification {
+  id: number;
+  notification_uid: string;
+  district: string;
+  record_type: "Migrant Cross-Notification" | "Private Facility Report" | string;
+  facility_or_source: string;
+  origin_district_or_state: string;
+  current_block: string;
+  village: string;
+  patient_name: string;
+  species: string;
+  test_type: string;
+  reported_by: string;
+  status: "Pending" | "Verified" | "Notified" | string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CrossNotificationCreate {
+  district?: string;
+  record_type: "Migrant Cross-Notification" | "Private Facility Report";
+  facility_or_source: string;
+  origin_district_or_state?: string;
+  current_block?: string;
+  village?: string;
+  patient_name: string;
+  species?: string;
+  test_type?: string;
+  reported_by?: string;
+  status?: "Pending" | "Verified" | "Notified";
+  notes?: string;
+}
+
+export interface CrossNotificationUpdate {
+  origin_district_or_state?: string;
+  current_block?: string;
+  village?: string;
+  species?: string;
+  test_type?: string;
+  status?: "Pending" | "Verified" | "Notified";
+  notes?: string;
+}
+
+// 7. Entomological Surveillance & Larval Breeding Sites
+export interface EntomologySite {
+  id: number;
+  site_uid: string;
+  district: string;
+  village: string;
+  block: string;
+  habitat_type:
+    | "Perennial Stream"
+    | "Stagnant Pool"
+    | "Check Dam"
+    | "Paddy Field"
+    | "Domestic Container"
+    | string;
+  latitude: number;
+  longitude: number;
+  vector_species: "An. fluviatilis" | "An. culicifacies" | "Mixed" | string;
+  larval_density: "Low" | "Moderate" | "High" | string;
+  intervention:
+    | "Temephos Larvicide"
+    | "Gambusia Fish"
+    | "Source Reduction"
+    | "Pending"
+    | string;
+  insecticide_susceptibility: string;
+  surveyed_by: string;
+  status: "Active" | "Treated" | "Cleared" | string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EntomologySiteCreate {
+  district?: string;
+  village: string;
+  block?: string;
+  habitat_type:
+    | "Perennial Stream"
+    | "Stagnant Pool"
+    | "Check Dam"
+    | "Paddy Field"
+    | "Domestic Container";
+  latitude: number;
+  longitude: number;
+  vector_species: "An. fluviatilis" | "An. culicifacies" | "Mixed";
+  larval_density?: "Low" | "Moderate" | "High";
+  intervention?: "Temephos Larvicide" | "Gambusia Fish" | "Source Reduction" | "Pending";
+  insecticide_susceptibility?: string;
+  surveyed_by?: string;
+  status?: "Active" | "Treated" | "Cleared";
+}
+
+export interface EntomologySiteUpdate {
+  larval_density?: "Low" | "Moderate" | "High";
+  intervention?: "Temephos Larvicide" | "Gambusia Fish" | "Source Reduction" | "Pending";
+  insecticide_susceptibility?: string;
+  status?: "Active" | "Treated" | "Cleared";
+}
+
+// 8. Bilingual EN/TE ASHA & MPHW 2025 Training & Refresher Hub
+export interface TrainingModule {
+  id: number;
+  module_code: string;
+  title_en: string;
+  title_te: string;
+  target_roles: string;
+  duration_mins: number;
+  summary_en: string;
+  summary_te: string;
+  key_points_en: string[];
+  key_points_te: string[];
+  guideline_ref: string;
+  created_at: string;
+}
+
+export interface TrainingCompletion {
+  id: number;
+  completion_uid: string;
+  staff_name: string;
+  role: string;
+  block: string;
+  district: string;
+  module_code: string;
+  quiz_score_pct: number;
+  certified: boolean;
+  completed_at: string;
+}
+
+export interface TrainingHubResponse {
+  modules: TrainingModule[];
+  completions: TrainingCompletion[];
+  summary: {
+    total_modules: number;
+    total_completions: number;
+    certified_count: number;
+    average_quiz_score_pct: number;
+    passing_threshold_pct: number;
+  };
+}
+
+export interface TrainingCompleteCreate {
+  staff_name: string;
+  role: string;
+  block?: string;
+  district?: string;
+  module_code: string;
+  quiz_score_pct: number;
+}
+
+// 9. Offline Batch Sync
+export interface SyncBatchItem {
+  client_uuid: string;
+  entity_type: "case" | "inspection" | "household" | "escalation";
+  payload: Record<string, unknown>;
+}
+
+export interface SyncBatchRequest {
+  device_id: string;
+  role?: string;
+  items: SyncBatchItem[];
+}
+
+export interface SyncBatchItemResult {
+  client_uuid: string;
+  entity_type: string;
+  status: "synced" | "duplicate" | "failed" | string;
+  server_record_id: number | null;
+  server_uid: string | null;
+  message: string;
+}
+
+export interface SyncBatchResponse {
+  device_id: string;
+  synced_count: number;
+  duplicate_count: number;
+  failed_count: number;
+  results: SyncBatchItemResult[];
+}
+
+// 10. Multi-Disease NCVBDC / IDSP Catalog
+export interface DiseaseInfo {
+  code: string;
+  name: string;
+  category: string;
+  vector: string;
+  key_symptoms: string;
+  diagnostic_test: string;
+  primary_treatment: string;
+  danger_signs: string;
+  program: string;
+}
+
+export interface DiseaseCatalogResponse {
+  total: number;
+  diseases: DiseaseInfo[];
+}
+
+// 11. CERT-In 185-Day Compliance & Security Audit Log
+export interface ComplianceAuditLog {
+  id: number;
+  event_uid: string;
+  actor_role: string;
+  actor_name: string;
+  action: string;
+  resource: string;
+  details: string;
+  ip_address: string;
+  created_at: string;
+}
+
+export interface ComplianceAuditLogsResponse {
+  total: number;
+  retention_policy: string;
+  logs: ComplianceAuditLog[];
+}
+
 export const api = {
   listCases: (params?: {
     species?: string;
@@ -361,6 +1184,7 @@ export const api = {
     district?: string;
     block?: string;
     abha_id?: string;
+    disease_type?: string;
   }) => {
     const qs = new URLSearchParams();
     if (params?.species) qs.set("species", params.species);
@@ -369,6 +1193,7 @@ export const api = {
     if (params?.district) qs.set("district", params.district);
     if (params?.block) qs.set("block", params.block);
     if (params?.abha_id) qs.set("abha_id", params.abha_id);
+    if (params?.disease_type) qs.set("disease_type", params.disease_type);
     const q = qs.toString();
     return fetch(`/api/cases${q ? `?${q}` : ""}`).then((r) => json<MalariaCase[]>(r));
   },
@@ -502,9 +1327,44 @@ export const api = {
     fetch(`/api/cases/${caseId}/push-abdm`, { method: "POST" }).then((r) => json<AbdmPushResponse>(r)),
   listIntegrationLogs: () =>
     fetch("/api/ihip/integration-logs").then((r) => json<IntegrationLog[]>(r)),
+  listComplianceAuditLogs: (limit = 50) =>
+    fetch(`/api/compliance/audit-logs?limit=${limit}`).then((r) =>
+      json<ComplianceAuditLogsResponse>(r)
+    ),
   getGisFoci: (district?: string) =>
     fetch(`/api/gis/foci${district ? `?district=${encodeURIComponent(district)}` : ""}`).then((r) =>
-      json<{ pins: MalariaCase[]; rrt_alerts: RRTAlert[] }>(r)
+      json<{ pins: (MalariaCase & { location_shared?: boolean; location_updated_at?: string | null })[]; rrt_alerts: RRTAlert[] }>(r)
+    ),
+  getPatientLocation: (abhaId: string) =>
+    fetch(`/api/gis/patient-location?abha_id=${encodeURIComponent(abhaId)}`).then((r) =>
+      json<{
+        abha_id: string;
+        found: boolean;
+        location_shared: boolean;
+        latitude: number | null;
+        longitude: number | null;
+        location_updated_at?: string | null;
+      }>(r)
+    ),
+  updatePatientLocation: (payload: {
+    abha_id: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    enabled: boolean;
+  }) =>
+    fetch("/api/gis/patient-location", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) =>
+      json<{
+        status: string;
+        abha_id: string;
+        location_shared: boolean;
+        latitude: number | null;
+        longitude: number | null;
+        location_updated_at?: string | null;
+      }>(r)
     ),
   dispatchRrt: (alertId: number, assignedTeam: string, status = "Dispatched") =>
     fetch(`/api/gis/rrt/${alertId}`, {
@@ -546,25 +1406,194 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }).then((r) => json<AuthSession>(r)),
+  listDiseases: () =>
+    fetch("/api/diseases").then((r) => json<DiseaseCatalogResponse>(r)),
   listChatSources: () => fetch("/api/chat/sources").then((r) => json<ChatSourcesInventory>(r)),
   sendChat: (
     message: string,
-    opts?: { top_k?: number; abha_id?: string; patient_name?: string } | number
+    opts?:
+      | {
+          top_k?: number;
+          abha_id?: string;
+          patient_name?: string;
+          doc_id?: number;
+          lang_code?: string;
+          role?: string;
+          current_screen?: string;
+          disease?: string;
+        }
+      | number,
+    disease?: string
   ) => {
     const payload =
       typeof opts === "number"
-        ? { message, top_k: opts }
+        ? { message, top_k: opts, ...(disease ? { disease } : {}) }
         : {
             message,
             top_k: opts?.top_k ?? 4,
             ...(opts?.abha_id ? { abha_id: opts.abha_id } : {}),
             ...(opts?.patient_name ? { patient_name: opts.patient_name } : {}),
+            ...(opts?.doc_id !== undefined ? { doc_id: opts.doc_id } : {}),
+            ...(opts?.lang_code ? { lang_code: opts.lang_code } : {}),
+            ...(opts?.role ? { role: opts.role } : {}),
+            ...(opts?.current_screen ? { current_screen: opts.current_screen } : {}),
+            ...(opts?.disease || disease ? { disease: opts?.disease || disease } : {}),
           };
     return fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }).then((r) => json<ChatResponse>(r));
+  },
+  getVaultAnalysis: (docId: number) =>
+    fetch(`/api/vault/documents/${docId}/analysis`).then((r) => json<VaultAnalysisDetail>(r)),
+  getVoiceConfig: () => fetch("/api/voice/config").then((r) => json<VoiceConfig>(r)),
+  sendVoiceCommand: (payload: VoiceCommandPayload) =>
+    fetch("/api/voice/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ include_audio: true, ...payload }),
+    }).then((r) => json<ChatResponse>(r)),
+  voiceCommand: (payload: VoiceCommandPayload) =>
+    fetch("/api/voice/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ include_audio: true, ...payload }),
+    }).then((r) => json<ChatResponse>(r)),
+  fetchVoiceGreeting: (opts?: {
+    abha_id?: string;
+    patient_name?: string;
+    lang_code?: string;
+    include_audio?: boolean;
+    role?: string;
+    level?: number;
+    district?: string;
+    block?: string;
+    sub_center?: string;
+    role_title?: string;
+  }) => {
+    const p = new URLSearchParams();
+    if (opts?.abha_id) p.set("abha_id", opts.abha_id);
+    if (opts?.patient_name) p.set("patient_name", opts.patient_name);
+    p.set("lang_code", opts?.lang_code || "te");
+    p.set("include_audio", String(opts?.include_audio ?? true));
+    if (opts?.role) p.set("role", opts.role);
+    if (opts?.level !== undefined) p.set("level", String(opts.level));
+    if (opts?.district) p.set("district", opts.district);
+    if (opts?.block) p.set("block", opts.block);
+    if (opts?.sub_center) p.set("sub_center", opts.sub_center);
+    if (opts?.role_title) p.set("role_title", opts.role_title);
+    return fetch(`/api/voice/greeting?${p.toString()}`).then((r) =>
+      json<{
+        greeting: string;
+        spoken_text: string;
+        lang_code: string;
+        patient_name: string;
+        tts_audio_b64?: string | null;
+        tts_mime?: string | null;
+      }>(r)
+    );
+  },
+  getLiveVoiceWsUrl: (opts?: {
+    abha_id?: string;
+    patient_name?: string;
+    lang?: string;
+    role?: string;
+    level?: number;
+    district?: string;
+    block?: string;
+    sub_center?: string;
+    role_title?: string;
+  }) => {
+    const proto = typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:";
+    const host = typeof window !== "undefined" ? window.location.host : "localhost:8000";
+    const p = new URLSearchParams();
+    if (opts?.abha_id) p.set("abha_id", opts.abha_id);
+    if (opts?.patient_name) p.set("patient_name", opts.patient_name);
+    p.set("lang", opts?.lang || "te");
+    if (opts?.role) p.set("role", opts.role);
+    if (opts?.level !== undefined) p.set("level", String(opts.level));
+    if (opts?.district) p.set("district", opts.district);
+    if (opts?.block) p.set("block", opts.block);
+    if (opts?.sub_center) p.set("sub_center", opts.sub_center);
+    if (opts?.role_title) p.set("role_title", opts.role_title);
+    return `${proto}//${host}/api/voice/live?${p.toString()}`;
+  },
+  voiceAudioCommand: async (
+    audioBlob: Blob,
+    lang = "en",
+    opts?: {
+      patient_id?: string;
+      abha_id?: string;
+      patient_name?: string;
+      session_id?: string;
+      role?: string;
+      level?: number;
+      district?: string;
+      block?: string;
+      sub_center?: string;
+      role_title?: string;
+      current_screen?: string;
+      history?: { role: string; text: string }[];
+      filename?: string;
+    }
+  ): Promise<ChatResponse> => {
+    const fd = new FormData();
+    const ext = audioBlob.type.includes("wav")
+      ? "wav"
+      : audioBlob.type.includes("ogg")
+        ? "ogg"
+        : "webm";
+    fd.append("audio", audioBlob, opts?.filename || `voice.${ext}`);
+    fd.append("lang", lang);
+    if (opts?.patient_id) fd.append("patient_id", opts.patient_id);
+    if (opts?.abha_id) fd.append("abha_id", opts.abha_id);
+    if (opts?.patient_name) fd.append("patient_name", opts.patient_name);
+    if (opts?.session_id) fd.append("session_id", opts.session_id);
+    fd.append("role", opts?.role || "citizen");
+    if (opts?.level !== undefined) fd.append("level", String(opts.level));
+    if (opts?.district) fd.append("district", opts.district);
+    if (opts?.block) fd.append("block", opts.block);
+    if (opts?.sub_center) fd.append("sub_center", opts.sub_center);
+    if (opts?.role_title) fd.append("role_title", opts.role_title);
+    fd.append("current_screen", opts?.current_screen || "home");
+    if (opts?.history && opts.history.length > 0) {
+      fd.append("history", JSON.stringify(opts.history));
+    }
+    const res = await fetch("/api/voice/audio-command", { method: "POST", body: fd });
+    const data = await json<ChatResponse & { reply?: string }>(res);
+    return {
+      ...data,
+      answer: data.answer ?? data.reply ?? "",
+      sources: data.sources ?? [],
+      live_stats: data.live_stats ?? {
+        total_cases: 0,
+        asr_cases: 0,
+        pf_cases: 0,
+        pv_cases: 0,
+        active_rrt_alerts: 0,
+        low_stock_items: 0,
+      },
+      tts_audio_b64: data.tts_audio_b64 ?? null,
+      tts_mime: data.tts_mime ?? "audio/wav",
+      transcript: data.transcript ?? "",
+    };
+  },
+  voiceTts: async (text: string, lang = "en"): Promise<Blob | null> => {
+    const clean = text.trim();
+    if (!clean) return null;
+    try {
+      const res = await fetch("/api/voice/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: clean, lang_code: lang }),
+      });
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return blob.size > 0 ? blob : null;
+    } catch {
+      return null;
+    }
   },
   listVault: (abha_id: string, folder?: string) => {
     const qs = new URLSearchParams({ abha_id });
@@ -610,6 +1639,368 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }).then((r) => json<HazardReport>(r)),
+
+  // 1-3-7 Case Response SLA
+  getResponse137: (caseId: number) =>
+    fetch(`/api/cases/${caseId}/response-137`).then((r) => json<CaseResponse137>(r)),
+  putResponse137: (caseId: number, body: CaseResponse137Update) =>
+    fetch(`/api/cases/${caseId}/response-137`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<CaseResponse137>(r)),
+  updateResponse137: (caseId: number, body: CaseResponse137Update) =>
+    fetch(`/api/cases/${caseId}/response-137`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<CaseResponse137>(r)),
+
+  // 9-Point Supervisory Field Inspections
+  listInspections: (params?: {
+    district?: string;
+    block?: string;
+    inspector_role?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.district) qs.set("district", params.district);
+    if (params?.block) qs.set("block", params.block);
+    if (params?.inspector_role) qs.set("inspector_role", params.inspector_role);
+    if (params?.status) qs.set("status", params.status);
+    const q = qs.toString();
+    return fetch(`/api/inspections${q ? `?${q}` : ""}`).then((r) => json<FieldInspection[]>(r));
+  },
+  createInspection: (body: FieldInspectionCreate) =>
+    fetch("/api/inspections", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<FieldInspection>(r)),
+  updateInspection: (inspectionId: number, body: FieldInspectionUpdate) =>
+    fetch(`/api/inspections/${inspectionId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<FieldInspection>(r)),
+
+  // Role Daily / Weekly / Monthly Work Calendar
+  getWorkCalendar: (params?: {
+    role?: string;
+    cadence?: string;
+    district?: string;
+    block?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.role) qs.set("role", params.role);
+    if (params?.cadence) qs.set("cadence", params.cadence);
+    if (params?.district) qs.set("district", params.district);
+    if (params?.block) qs.set("block", params.block);
+    if (params?.status) qs.set("status", params.status);
+    const q = qs.toString();
+    return fetch(`/api/tasks/calendar${q ? `?${q}` : ""}`).then((r) =>
+      json<WorkCalendarResponse>(r)
+    );
+  },
+  createCalendarTask: (body: WorkCalendarTaskCreate) =>
+    fetch("/api/tasks/calendar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<WorkCalendarTask>(r)),
+  updateCalendarTask: (taskId: number, body: WorkCalendarTaskUpdate) =>
+    fetch(`/api/tasks/calendar/${taskId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<WorkCalendarTask>(r)),
+
+  // DMO PHC Ranking & Staff KPIs
+  getPhcRanking: (district?: string) =>
+    fetch(`/api/analytics/phc-ranking${district ? `?district=${encodeURIComponent(district)}` : ""}`).then(
+      (r) => json<PhcRankingResponse>(r)
+    ),
+  getStaffKpis: (params?: { role?: string; district?: string; block?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.role) qs.set("role", params.role);
+    if (params?.district) qs.set("district", params.district);
+    if (params?.block) qs.set("block", params.block);
+    const q = qs.toString();
+    return fetch(`/api/analytics/staff-kpis${q ? `?${q}` : ""}`).then((r) =>
+      json<StaffKpisResponse>(r)
+    );
+  },
+
+  // NCVBDC VC1-VC6 Vector Control Formats
+  listVectorControlFormats: (params?: {
+    format_code?: string;
+    district?: string;
+    block?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.format_code) qs.set("format_code", params.format_code);
+    if (params?.district) qs.set("district", params.district);
+    if (params?.block) qs.set("block", params.block);
+    const q = qs.toString();
+    return fetch(`/api/vector-control/formats${q ? `?${q}` : ""}`).then((r) =>
+      json<VectorControlFormatsResponse>(r)
+    );
+  },
+  createVectorControlLog: (body: VectorControlLogCreate) =>
+    fetch("/api/vector-control/formats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<VectorControlLog>(r)),
+
+  // 1. Governance: 12-Point Monthly District Review & Corrective Actions
+  getMonthlyReview: (district?: string) =>
+    fetch(
+      `/api/governance/monthly-review${district ? `?district=${encodeURIComponent(district)}` : ""}`
+    ).then((r) => json<MonthlyDistrictReview>(r)),
+  listCorrectiveActions: (params?: { district?: string; phc?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.district) qs.set("district", params.district);
+    if (params?.phc) qs.set("phc", params.phc);
+    if (params?.status) qs.set("status", params.status);
+    const q = qs.toString();
+    return fetch(`/api/governance/corrective-actions${q ? `?${q}` : ""}`).then((r) =>
+      json<CorrectiveAction[]>(r)
+    );
+  },
+  createCorrectiveAction: (body: CorrectiveActionCreate) =>
+    fetch("/api/governance/corrective-actions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<CorrectiveAction>(r)),
+  updateCorrectiveAction: (id: number, body: CorrectiveActionUpdate) =>
+    fetch(`/api/governance/corrective-actions/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<CorrectiveAction>(r)),
+
+  // 2. Households: Master Register & Fortnightly Active Surveillance
+  listHouseholds: (params?: {
+    district?: string;
+    block?: string;
+    village?: string;
+    missed_only?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.district) qs.set("district", params.district);
+    if (params?.block) qs.set("block", params.block);
+    if (params?.village) qs.set("village", params.village);
+    if (params?.missed_only) qs.set("missed_only", "true");
+    const q = qs.toString();
+    return fetch(`/api/households${q ? `?${q}` : ""}`).then((r) => json<HouseholdRecord[]>(r));
+  },
+  getHouseholdsSummary: (params?: { district?: string; block?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.district) qs.set("district", params.district);
+    if (params?.block) qs.set("block", params.block);
+    const q = qs.toString();
+    return fetch(`/api/households/summary${q ? `?${q}` : ""}`).then((r) =>
+      json<HouseholdSummary>(r)
+    );
+  },
+  createHousehold: (body: HouseholdCreate) =>
+    fetch("/api/households", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<HouseholdRecord>(r)),
+  updateHousehold: (id: number, body: HouseholdUpdate) =>
+    fetch(`/api/households/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<HouseholdRecord>(r)),
+
+  // 3. Urgent Escalations & Severe Case / Death Audit
+  listEscalations: (params?: {
+    district?: string;
+    block?: string;
+    phc?: string;
+    severity?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.district) qs.set("district", params.district);
+    if (params?.block) qs.set("block", params.block);
+    if (params?.phc) qs.set("phc", params.phc);
+    if (params?.severity) qs.set("severity", params.severity);
+    if (params?.status) qs.set("status", params.status);
+    const q = qs.toString();
+    return fetch(`/api/escalations${q ? `?${q}` : ""}`).then((r) => json<UrgentEscalation[]>(r));
+  },
+  createEscalation: (body: UrgentEscalationCreate) =>
+    fetch("/api/escalations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<UrgentEscalation>(r)),
+  updateEscalation: (id: number, body: UrgentEscalationUpdate) =>
+    fetch(`/api/escalations/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<UrgentEscalation>(r)),
+
+  // 4. PHC Microplans & 5-Year Seasonal Trends
+  listMicroplans: (params?: {
+    district?: string;
+    block?: string;
+    phc?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.district) qs.set("district", params.district);
+    if (params?.block) qs.set("block", params.block);
+    if (params?.phc) qs.set("phc", params.phc);
+    if (params?.status) qs.set("status", params.status);
+    const q = qs.toString();
+    return fetch(`/api/microplans${q ? `?${q}` : ""}`).then((r) => json<PhcMicroplan[]>(r));
+  },
+  createMicroplan: (body: PhcMicroplanCreate) =>
+    fetch("/api/microplans", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<PhcMicroplan>(r)),
+  updateMicroplan: (id: number, body: PhcMicroplanUpdate) =>
+    fetch(`/api/microplans/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<PhcMicroplan>(r)),
+  getSeasonalTrends: (district?: string) =>
+    fetch(
+      `/api/microplans/seasonal-trends${district ? `?district=${encodeURIComponent(district)}` : ""}`
+    ).then((r) => json<SeasonalTrendsResponse>(r)),
+
+  // 5. Extended Logistics, Spray Equipment & Manpower Indents
+  listIndents: (params?: {
+    district?: string;
+    category?: string;
+    block?: string;
+    phc?: string;
+    urgency?: string;
+    escalated_to?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.district) qs.set("district", params.district);
+    if (params?.category) qs.set("category", params.category);
+    if (params?.block) qs.set("block", params.block);
+    if (params?.phc) qs.set("phc", params.phc);
+    if (params?.urgency) qs.set("urgency", params.urgency);
+    if (params?.escalated_to) qs.set("escalated_to", params.escalated_to);
+    if (params?.status) qs.set("status", params.status);
+    const q = qs.toString();
+    return fetch(`/api/indents${q ? `?${q}` : ""}`).then((r) => json<LogisticsIndent[]>(r));
+  },
+  createIndent: (body: LogisticsIndentCreate) =>
+    fetch("/api/indents", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<LogisticsIndent>(r)),
+  updateIndent: (id: number, body: LogisticsIndentUpdate) =>
+    fetch(`/api/indents/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<LogisticsIndent>(r)),
+
+  // 6. Cross-Notification & Private Facility Reporting
+  listCrossNotifications: (params?: {
+    district?: string;
+    record_type?: string;
+    current_block?: string;
+    species?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.district) qs.set("district", params.district);
+    if (params?.record_type) qs.set("record_type", params.record_type);
+    if (params?.current_block) qs.set("current_block", params.current_block);
+    if (params?.species) qs.set("species", params.species);
+    if (params?.status) qs.set("status", params.status);
+    const q = qs.toString();
+    return fetch(`/api/cross-notifications${q ? `?${q}` : ""}`).then((r) =>
+      json<CrossNotification[]>(r)
+    );
+  },
+  createCrossNotification: (body: CrossNotificationCreate) =>
+    fetch("/api/cross-notifications", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<CrossNotification>(r)),
+  updateCrossNotification: (id: number, body: CrossNotificationUpdate) =>
+    fetch(`/api/cross-notifications/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<CrossNotification>(r)),
+
+  // 7. Entomological Surveillance & Larval Breeding Sites
+  listEntomologySites: (params?: {
+    district?: string;
+    block?: string;
+    habitat_type?: string;
+    vector_species?: string;
+    larval_density?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.district) qs.set("district", params.district);
+    if (params?.block) qs.set("block", params.block);
+    if (params?.habitat_type) qs.set("habitat_type", params.habitat_type);
+    if (params?.vector_species) qs.set("vector_species", params.vector_species);
+    if (params?.larval_density) qs.set("larval_density", params.larval_density);
+    if (params?.status) qs.set("status", params.status);
+    const q = qs.toString();
+    return fetch(`/api/entomology${q ? `?${q}` : ""}`).then((r) => json<EntomologySite[]>(r));
+  },
+  createEntomologySite: (body: EntomologySiteCreate) =>
+    fetch("/api/entomology", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<EntomologySite>(r)),
+  updateEntomologySite: (id: number, body: EntomologySiteUpdate) =>
+    fetch(`/api/entomology/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<EntomologySite>(r)),
+
+  // 8. Bilingual EN/TE ASHA & MPHW 2025 Training & Refresher Hub
+  getTrainingHub: (params?: { role?: string; block?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.role) qs.set("role", params.role);
+    if (params?.block) qs.set("block", params.block);
+    const q = qs.toString();
+    return fetch(`/api/training${q ? `?${q}` : ""}`).then((r) => json<TrainingHubResponse>(r));
+  },
+  completeTraining: (body: TrainingCompleteCreate) =>
+    fetch("/api/training/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<TrainingCompletion>(r)),
+
+  // 9. Offline Batch Sync
+  syncBatch: (body: SyncBatchRequest) =>
+    fetch("/api/sync/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<SyncBatchResponse>(r)),
 };
 
 export interface ChatSource {
@@ -629,8 +2020,98 @@ export interface ChatLiveStats {
   low_stock_items: number;
 }
 
+export interface RiskMetrics {
+  risk_level: string;
+  species_status: string;
+  urgency: string;
+  biomarkers: string[];
+  red_flags: string[];
+}
+
+export interface PrescriptionGuidance {
+  applicable: boolean;
+  regimen: string;
+  dosage_summary: string;
+  safety_checks: string[];
+  next_steps: string[];
+}
+
+export interface ClientAction {
+  type: string;
+  target?: string;
+  doc_id?: number;
+  lang_code?: string;
+  number?: string;
+}
+
+export interface GraphTrace {
+  nodes_executed: string[];
+  wired_hops: number;
+  linked_topics: string[];
+  graph_edges: Record<string, number>;
+}
+
+export interface VaultAnalysisDetail {
+  doc_id: number;
+  title: string;
+  folder: string;
+  file_name: string;
+  is_valid_report: boolean;
+  summary: string;
+  risk_metrics: RiskMetrics;
+  prescription: PrescriptionGuidance;
+  what_should_be_done: string[];
+  linked_knowledge?: { title?: string; snippet?: string; source?: string }[];
+}
+
+export interface VoiceLocale {
+  code: string;
+  bcp47: string;
+  name: string;
+  native_name: string;
+}
+
+export interface VoiceConfig {
+  mode: string;
+  external_api_key_required: boolean;
+  barge_in_supported: boolean;
+  supported_locales: VoiceLocale[];
+  command_examples: { lang: string; command: string; action: string }[];
+}
+
+export interface VoiceCommandPayload {
+  transcript: string;
+  lang_code?: string;
+  abha_id?: string;
+  patient_id?: string;
+  session_id?: string;
+  patient_name?: string;
+  role?: string;
+  level?: number;
+  district?: string;
+  block?: string;
+  sub_center?: string;
+  role_title?: string;
+  doc_id?: number;
+  current_screen?: string;
+  include_audio?: boolean;
+  history?: { role: string; text: string }[];
+}
+
 export interface ChatResponse {
   answer: string;
+  reply?: string;
+  spoken_text?: string;
+  transcript?: string;
+  tts_audio_b64?: string | null;
+  tts_mime?: string | null;
+  lang_code?: string;
+  intent?: string;
+  client_action?: ClientAction | null;
+  risk_metrics?: RiskMetrics;
+  prescription?: PrescriptionGuidance;
+  what_should_be_done?: string[];
+  graph_trace?: GraphTrace;
   sources: ChatSource[];
   live_stats: ChatLiveStats;
 }

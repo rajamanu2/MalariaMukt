@@ -29,6 +29,18 @@ services:
       IHIP_API_URL: ${IHIP_API_URL:-}
       IHIP_API_TOKEN: ${IHIP_API_TOKEN:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_API_KEYS: ${GEMINI_API_KEYS:-}
+      USE_VERTEX_AI: ${USE_VERTEX_AI:-}
+      GEMINI_LIVE_MODEL: ${GEMINI_LIVE_MODEL:-gemini-2.5-flash-native-audio-latest}
+      GEMINI_VOICE_MODEL: ${GEMINI_VOICE_MODEL:-gemini-2.5-flash}
+      GEMINI_VOICE_NAME: ${GEMINI_VOICE_NAME:-Kore}
+      GEMINI_MAX_CONCURRENCY: ${GEMINI_MAX_CONCURRENCY:-50}
+      GEMINI_RATE_LIMIT_RPM: ${GEMINI_RATE_LIMIT_RPM:-60}
+      BHASHINI_USER_ID: ${BHASHINI_USER_ID:-}
+      BHASHINI_ULCA_API_KEY: ${BHASHINI_ULCA_API_KEY:-}
+      BHASHINI_INFERENCE_API_KEY: ${BHASHINI_INFERENCE_API_KEY:-}
+      BHASHINI_PIPELINE_ID: ${BHASHINI_PIPELINE_ID:-64392f96daac500b55c543cd}
+      MODELS_DIR: /app/models
     depends_on:
       db:
         condition: service_healthy
@@ -36,6 +48,7 @@ services:
       - "8090:8000"
     volumes:
       - uploads_data:/app/uploads
+      - ../models:/app/models
       - ../frontend/dist:/app/frontend/dist:ro
       - ../context:/app/context:ro
       - ../knowledge_base:/app/knowledge_base:ro

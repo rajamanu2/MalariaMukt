@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
-import { AlertTriangle, CheckCircle2, ExternalLink, MapPin, ShieldAlert } from "lucide-react";
-import { api, IhipSummary, MalariaCase, RRTAlert } from "../api";
+import { AlertTriangle, Bug, CheckCircle2, ExternalLink, MapPin, Radio, ShieldAlert } from "lucide-react";
+import { api, EntomologySite, IhipSummary, MalariaCase, RRTAlert } from "../api";
 import { dict, Lang } from "../i18n";
 
 type MapLayerType = "g_roads" | "g_hybrid" | "g_terrain" | "osm";
@@ -46,13 +46,20 @@ export function GisFociView({ lang, district, summary, onRefresh }: Props) {
   const [mapType, setMapType] = useState<MapLayerType>("g_roads");
   const [pins, setPins] = useState<MalariaCase[]>([]);
   const [alerts, setAlerts] = useState<RRTAlert[]>([]);
+  const [breedingSites, setBreedingSites] = useState<EntomologySite[]>([]);
+  const [showEntomology, setShowEntomology] = useState<boolean>(true);
+  const [showHotspots, setShowHotspots] = useState<boolean>(true);
   const [teamInputs, setTeamInputs] = useState<Record<number, string>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
 
   const loadGis = async () => {
-    const data = await api.getGisFoci(district);
+    const [data, sites] = await Promise.all([
+      api.getGisFoci(district),
+      api.listEntomologySites({ district }).catch(() => [] as EntomologySite[]),
+    ]);
     setPins(data.pins);
     setAlerts(data.rrt_alerts);
+    setBreedingSites(sites);
   };
 
   useEffect(() => {
@@ -110,13 +117,34 @@ export function GisFociView({ lang, district, summary, onRefresh }: Props) {
     if (!group) return;
     group.clearLayers();
 
-    pins.forEach((p) => {
+    pins.forEach((p: MalariaCase & { location_shared?: boolean }) => {
       const color =
         p.species === "Negative"
           ? "#15803D"
           : p.species === "P. falciparum"
             ? "#BA1A1A"
             : "#B45309";
+      if (showHotspots && p.species !== "Negative") {
+        L.circle([p.latitude, p.longitude], {
+          radius: p.species === "P. falciparum" ? 1800 : 1200,
+          color: "transparent",
+          fillColor: p.species === "P. falciparum" ? "#EF4444" : "#F59E0B",
+          fillOpacity: 0.16,
+          interactive: false,
+        }).addTo(group);
+      }
+      if (p.location_shared) {
+        L.circleMarker([p.latitude, p.longitude], {
+          radius: 15,
+          color: "#0D9488",
+          weight: 2,
+          fillColor: "#14B8A6",
+          fillOpacity: 0.25,
+        }).addTo(group);
+      }
+      const gpsBadge = p.location_shared
+        ? `<span style="background:#0D9488;color:#fff;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;margin-left:4px;">GPS Live</span>`
+        : "";
       L.circleMarker([p.latitude, p.longitude], {
         radius: p.severe_danger_signs ? 10 : 7,
         color: "#FFFFFF",
@@ -126,7 +154,7 @@ export function GisFociView({ lang, district, summary, onRefresh }: Props) {
       })
         .bindPopup(
           `<div style="font-size:12px;line-height:1.4">
-            <strong>${p.case_uid}</strong> (${p.species})<br/>
+            <strong>${p.patient_name || p.case_uid}</strong> (${p.species})${gpsBadge}<br/>
             ${p.village}, ${p.block}, ${p.district}<br/>
             <em>${p.regimen_name}</em><br/>
             <a href="https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}" target="_blank" rel="noreferrer" style="color:#1B3A6B;font-weight:bold;text-decoration:underline;">Open in Google Maps &rarr;</a>
@@ -148,7 +176,31 @@ export function GisFociView({ lang, district, summary, onRefresh }: Props) {
         )
         .addTo(group);
     });
-  }, [pins, alerts]);
+
+    if (showEntomology) {
+      breedingSites.forEach((s) => {
+        const isHighOrActive = s.status === "Active" || s.larval_density === "High";
+        const siteColor = isHighOrActive ? "#7C3AED" : "#0D9488";
+        L.circleMarker([s.latitude, s.longitude], {
+          radius: isHighOrActive ? 9 : 7,
+          color: "#FFFFFF",
+          weight: 2,
+          fillColor: siteColor,
+          fillOpacity: 0.92,
+        })
+          .bindPopup(
+            `<div style="font-size:12px;line-height:1.45">
+              <strong style="color:${siteColor}">Larval Breeding Site • ${s.site_uid}</strong><br/>
+              <strong>${s.village}</strong> (${s.block})<br/>
+              Habitat: ${s.habitat_type} • Vector: <em>${s.vector_species}</em><br/>
+              Larval Density: <strong>${s.larval_density}</strong> • Status: <strong>${s.status}</strong><br/>
+              Intervention: ${s.intervention}
+            </div>`
+          )
+          .addTo(group);
+      });
+    }
+  }, [pins, alerts, breedingSites, showEntomology, showHotspots]);
 
   const handleDispatch = async (alertId: number) => {
     const team = teamInputs[alertId]?.trim() || "District RRT Alpha-1";
@@ -223,11 +275,11 @@ export function GisFociView({ lang, district, summary, onRefresh }: Props) {
         </div>
       </div>
 
-      {/* Large GIS Map + Floating RRT Drawer */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+      {/* Large GIS Map + Floating RRT Drawer (equal height stretched) */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 xl:items-stretch">
         <section
           aria-label="GIS Foci Map"
-          className="gov-card xl:col-span-8 rounded border border-[#E2E8F0] bg-white p-4 shadow-xs"
+          className="gov-card flex h-full flex-col rounded border border-[#E2E8F0] bg-white p-4 shadow-xs xl:col-span-8"
         >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
             <div className="flex items-center gap-2">
@@ -253,6 +305,30 @@ export function GisFociView({ lang, district, summary, onRefresh }: Props) {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={() => setShowEntomology((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-bold transition-colors ${
+                  showEntomology
+                    ? "border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]"
+                    : "border-[#CBD5E1] bg-white text-[#64748B]"
+                }`}
+              >
+                <Bug className="h-3 w-3" />
+                Larval Sites ({breedingSites.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHotspots((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-bold transition-colors ${
+                  showHotspots
+                    ? "border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C]"
+                    : "border-[#CBD5E1] bg-white text-[#64748B]"
+                }`}
+              >
+                <Radio className="h-3 w-3" />
+                Hotspot Rings
+              </button>
               <span className="flex items-center gap-1.5">
                 <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#BA1A1A]" /> Pf
               </span>
@@ -262,19 +338,22 @@ export function GisFociView({ lang, district, summary, onRefresh }: Props) {
               <span className="flex items-center gap-1.5">
                 <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#15803D]" /> Neg
               </span>
+              <span className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#7C3AED]" /> Breeding
+              </span>
             </div>
           </div>
           <div
             ref={mapContainerRef}
-            className="relative isolate z-0 h-[360px] w-full overflow-hidden rounded-lg border border-[#CBD5E1] sm:h-[520px]"
+            className="relative isolate z-0 min-h-[360px] w-full flex-1 overflow-hidden rounded-lg border border-[#CBD5E1] sm:min-h-[520px]"
           />
         </section>
 
         <section
           aria-label="RRT Outbreak Alerts"
-          className="gov-card xl:col-span-4 rounded border border-[#E2E8F0] bg-white p-4 shadow-xs"
+          className="gov-card flex h-full flex-col rounded border border-[#E2E8F0] bg-white p-4 shadow-xs xl:col-span-4"
         >
-          <div className="mb-3 flex items-center justify-between border-b border-[#E2E8F0] pb-2.5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
             <div className="flex items-center gap-2">
               <ShieldAlert className="h-5 w-5 text-[#BA1A1A]" />
               <h2 className="text-base font-bold text-[#0F172A]">RRT Outbreak Drawer</h2>

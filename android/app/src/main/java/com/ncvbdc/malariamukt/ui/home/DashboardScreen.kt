@@ -23,19 +23,33 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Biotech
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Coronavirus
+import androidx.compose.material.icons.filled.EventNote
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.HomeWork
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Leaderboard
+import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PestControl
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.ShieldMoon
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +58,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,16 +74,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
 import com.ncvbdc.malariamukt.data.Api
 import com.ncvbdc.malariamukt.data.AuthSession
 import com.ncvbdc.malariamukt.data.GisFoci
 import com.ncvbdc.malariamukt.data.IhipSummary
 import com.ncvbdc.malariamukt.data.MalariaCase
+import com.ncvbdc.malariamukt.data.OfflineSyncQueue
 import com.ncvbdc.malariamukt.data.Options
+import com.ncvbdc.malariamukt.data.StaffKpisResponse
 import com.ncvbdc.malariamukt.data.StockItem
+import com.ncvbdc.malariamukt.data.UrgentEscalation
+import com.ncvbdc.malariamukt.data.WorkCalendarResponse
 import com.ncvbdc.malariamukt.i18n.LocalLangCode
 import com.ncvbdc.malariamukt.i18n.LocalStrings
 import com.ncvbdc.malariamukt.ui.Routes
@@ -86,12 +113,16 @@ import com.ncvbdc.malariamukt.ui.components.speciesShort
 import com.ncvbdc.malariamukt.ui.theme.Brand
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 private data class DashData(
     val summary: IhipSummary,
     val cases: List<MalariaCase>,
     val foci: GisFoci,
     val stock: List<StockItem>,
+    val calendar: WorkCalendarResponse? = null,
+    val staffKpis: StaffKpisResponse? = null,
+    val escalations: List<UrgentEscalation> = emptyList(),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -104,16 +135,47 @@ fun DashboardScreen(
     themeMode: ThemeMode = ThemeMode.LIGHT,
     onToggleTheme: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val district = session.scopeDistrict
     val str = LocalStrings.current
     val langCode = LocalLangCode.current
-    val res = rememberResource(district) {
+    val pendingOffline by OfflineSyncQueue.pendingCountFlow.collectAsState()
+    var syncingOffline by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        OfflineSyncQueue.refreshCount(context)
+    }
+
+    val res = rememberResource(district, session.role) {
         coroutineScope {
             val s = async { Api.ihipSummary(district) }
             val c = async { Api.cases(district) }
             val f = async { Api.gisFoci(district) }
             val st = async { Api.stock(district) }
-            DashData(s.await(), c.await(), f.await(), st.await())
+            val cal = async { runCatching { Api.workCalendar(role = session.role, district = district) }.getOrNull() }
+            val kpis = async { runCatching { Api.staffKpis(role = session.role, district = district) }.getOrNull() }
+            val esc = async { runCatching { Api.escalations(district = district) }.getOrDefault(emptyList()) }
+            DashData(s.await(), c.await(), f.await(), st.await(), cal.await(), kpis.await(), esc.await())
+        }
+    }
+
+    val triggerOfflineSync: () -> Unit = {
+        if (!syncingOffline) {
+            syncingOffline = true
+            scope.launch {
+                try {
+                    val deviceId = "android-${session.role}-${session.identifier.takeLast(6).ifBlank { "asr" }}"
+                    val result = OfflineSyncQueue.syncAll(context, deviceId = deviceId, role = session.role)
+                    val msg = "Synced ${result.syncedCount} · Dup ${result.duplicateCount} · Failed ${result.failedCount}"
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (result.syncedCount > 0) res.reload()
+                } catch (e: Exception) {
+                    Toast.makeText(context, e.message ?: "Offline sync failed — will retry later", Toast.LENGTH_LONG).show()
+                } finally {
+                    syncingOffline = false
+                }
+            }
         }
     }
 
@@ -130,18 +192,37 @@ fun DashboardScreen(
                     },
                 ) {
                     val m4 = res.data?.summary?.m4Consolidated
+                    val myKpi = res.data?.staffKpis?.roles?.firstOrNull()
                     Spacer(Modifier.height(18.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HeroMetric("Test positivity", m4?.let { "${it.testPositivityRatePct.clean()}%" } ?: "—", Modifier.weight(1f))
+                        HeroMetric("1-3-7 SLA", myKpi?.let { "${it.sla137Pct.clean()}%" } ?: "—", Modifier.weight(1f))
                         HeroMetric("Positive cases", m4?.totalPositive?.toString() ?: "—", Modifier.weight(1f))
-                        HeroMetric("PQ adherence", m4?.let { "${it.avg14dPqAdherencePct.clean()}%" } ?: "—", Modifier.weight(1f))
+                        HeroMetric("9-Pt Score", myKpi?.let { "${it.inspectionAvgScore.clean()}/9" } ?: "—", Modifier.weight(1f))
                     }
                 }
             }
             when (val s = res.state) {
                 is UiState.Loading -> item { LoadingView() }
-                is UiState.Error -> item { ErrorView(s.message, onRetry = res.reload) }
-                is UiState.Success -> dashboardBody(s.data, session, onOpenCase, onNavigate)
+                is UiState.Error -> {
+                    item {
+                        OfflineQueueCard(
+                            pendingCount = pendingOffline,
+                            syncing = syncingOffline,
+                            onSyncNow = triggerOfflineSync,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
+                    item { ErrorView(s.message, onRetry = res.reload) }
+                }
+                is UiState.Success -> dashboardBody(
+                    d = s.data,
+                    session = session,
+                    pendingOffline = pendingOffline,
+                    syncingOffline = syncingOffline,
+                    onSyncOffline = triggerOfflineSync,
+                    onOpenCase = onOpenCase,
+                    onNavigate = onNavigate,
+                )
             }
         }
     }
@@ -165,21 +246,56 @@ private fun HeroMetric(label: String, value: String, modifier: Modifier = Modifi
 private fun androidx.compose.foundation.lazy.LazyListScope.dashboardBody(
     d: DashData,
     session: AuthSession,
+    pendingOffline: Int,
+    syncingOffline: Boolean,
+    onSyncOffline: () -> Unit,
     onOpenCase: (Int) -> Unit,
     onNavigate: (String) -> Unit,
 ) {
     val m4 = d.summary.m4Consolidated
     val openAlerts = d.foci.rrtAlerts.count { it.status == "Open" }
+    val openEscalations = d.escalations.count { it.status != "Resolved" }
     val lowStock = d.stock.count { it.lowStock || it.quantityAvailable < it.reorderThreshold }
+    val pendingTasks = d.calendar?.pendingAlertsCount ?: 0
+    val overdueTasks = d.calendar?.overdueCount ?: 0
+    val myKpi = d.staffKpis?.roles?.firstOrNull()
 
     item {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OfflineQueueCard(
+                pendingCount = pendingOffline,
+                syncing = syncingOffline,
+                onSyncNow = onSyncOffline,
+            )
+            if (openEscalations > 0) {
+                Banner(
+                    "$openEscalations urgent escalation${if (openEscalations > 1) "s" else ""} (Severe Malaria / Death Audit / Cluster) open — tap to review",
+                    Brand.Danger,
+                    Icons.Filled.LocalHospital,
+                ) { onNavigate(Routes.ESCALATIONS) }
+            }
+            Banner(
+                "Friday Dry Day & Fortnightly ACD (NCVBDC 26 Sep 2025): House-to-house fever surveillance + Friday container emptying.",
+                Brand.Teal,
+                Icons.Filled.EventNote,
+            ) { onNavigate(Routes.VECTOR_CONTROL) }
+            if (pendingTasks > 0) {
+                Banner(
+                    "$pendingTasks pending calendar task${if (pendingTasks > 1) "s" else ""}${if (overdueTasks > 0) " ($overdueTasks overdue)" else ""} for ${session.role.uppercase()}",
+                    if (overdueTasks > 0) Brand.Danger else Brand.Royal,
+                    Icons.Filled.NotificationsActive,
+                ) { onNavigate(Routes.CALENDAR) }
+            }
             if (openAlerts > 0) Banner("$openAlerts active RRT foci alert${if (openAlerts > 1) "s" else ""} need dispatch", Brand.Danger, Icons.Filled.ReportProblem) { onNavigate(Routes.MAP) }
             if (lowStock > 0) Banner("$lowStock commodity item${if (lowStock > 1) "s" else ""} below reorder level", Brand.Warning, Icons.Filled.Warning) { onNavigate(Routes.STOCK) }
         }
     }
     item {
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard("1-3-7 SLA", myKpi?.let { "${it.sla137Pct.clean()}%" } ?: "—", Icons.Filled.Timer, Brand.Success, Modifier.weight(1f), caption = "D1·D3·D7 readiness") { onNavigate(Routes.ANALYTICS) }
+                StatCard("Role Score", myKpi?.let { "${it.compositeScore.clean()}%" } ?: "—", Icons.Filled.Leaderboard, Brand.Royal, Modifier.weight(1f), caption = "Non-punitive KPI") { onNavigate(Routes.ANALYTICS) }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatCard("Suspects tested", m4.totalSuspectsTested.toString(), Icons.Filled.Biotech, Brand.Navy, Modifier.weight(1f), caption = "IHIP M1 + M2")
                 StatCard("P. falciparum", m4.pfCases.toString(), Icons.Filled.Coronavirus, Brand.Pf, Modifier.weight(1f), caption = "ACT-AL + PQ")
@@ -198,6 +314,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dashboardBody(
         SectionTitle("Quick actions", Modifier.padding(start = 16.dp, end = 8.dp, top = 20.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val actions = buildList {
+                add(Triple("12-Pt Review", Icons.Filled.Assignment, Routes.DISTRICT_REVIEW))
+                add(Triple("Field Ops", Icons.Filled.HomeWork, Routes.FIELD_OPS))
+                add(Triple("Ento & Train", Icons.Filled.BugReport, Routes.ENTOMOLOGY_TRAINING))
+                add(Triple("Calendar", Icons.Filled.CalendarMonth, Routes.CALENDAR))
+                add(Triple("9-Pt Inspect", Icons.Filled.FactCheck, Routes.INSPECTIONS))
+                add(Triple("PHC Rank", Icons.Filled.Leaderboard, Routes.ANALYTICS))
+                add(Triple("VC1–VC6", Icons.Filled.PestControl, Routes.VECTOR_CONTROL))
                 add(Triple("Log case", Icons.Filled.NoteAdd, Routes.NEW_CASE))
                 add(Triple("Foci map", Icons.Filled.Map, Routes.MAP))
                 add(Triple("Cleanups", Icons.Filled.ReportProblem, Routes.HAZARDS))
@@ -245,6 +368,48 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dashboardBody(
     }
     items(d.cases.sortedByDescending { it.createdAt }.take(5), key = { it.id }) { c ->
         CaseCard(c, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { onOpenCase(c.id) }
+    }
+}
+
+@Composable
+private fun OfflineQueueCard(
+    pendingCount: Int,
+    syncing: Boolean,
+    onSyncNow: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = if (pendingCount > 0) Brand.Warning else Brand.Success
+    AppCard(modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (pendingCount > 0) Icons.Filled.CloudOff else Icons.Filled.CloudSync,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Offline Queue ($pendingCount pending)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (pendingCount > 0) "Local field entries waiting for batch sync" else "All field entries synced with ASR server",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = onSyncNow,
+                enabled = pendingCount > 0 && !syncing,
+                colors = ButtonDefaults.buttonColors(containerColor = if (pendingCount > 0) Brand.Navy else Brand.Success),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(if (syncing) "Syncing…" else "Sync Now", style = MaterialTheme.typography.labelMedium)
+            }
+        }
     }
 }
 

@@ -2,8 +2,9 @@ import math
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.abdm_gateway import push_fhir_bundle_to_abdm
@@ -13,8 +14,11 @@ from app.fhir_mapper import build_fhir_r4_bundle
 from app.icmr_cdss import compute_icmr_regimen, generate_care_plan_steps
 from app.report_analyzer import analyze_medical_document
 from app.ihip_connector import dispatch_case_to_ihip
+from app.routers.compliance_audit import get_client_ip, record_audit
+from app.routers.diseases import DISEASE_BY_NAME
 from app.models import (
     CarePlanStep,
+    CaseResponse137,
     FollowUpLog,
     IntegrationLog,
     MalariaCase,
@@ -22,6 +26,7 @@ from app.models import (
     RRTAlert,
     ScheduledVisit,
     WeeklyReport,
+    utcnow,
 )
 from app.schemas import (
     AutoBookRequest,
@@ -30,6 +35,8 @@ from app.schemas import (
     CarePlanToggleRequest,
     CaseCreate,
     CaseOut,
+    CaseResponse137Out,
+    CaseResponse137Update,
     CDSSPreviewRequest,
     CDSSRecommendation,
     ClinicalStateUpdate,
@@ -58,9 +65,77 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _compute_137_status(case: MalariaCase, rec: CaseResponse137) -> None:
+    created_utc = _as_utc(case.created_at) or datetime.now(timezone.utc)
+    now_utc = datetime.now(timezone.utc)
+
+    d1 = _as_utc(rec.day1_notified_at)
+    if d1 is not None:
+        rec.day1_within_sla = (d1 - created_utc).total_seconds() <= 24 * 3600
+    else:
+        rec.day1_within_sla = False
+
+    d3 = _as_utc(rec.day3_investigated_at)
+    if d3 is not None:
+        rec.day3_within_sla = (d3 - created_utc).total_seconds() <= 72 * 3600
+    else:
+        rec.day3_within_sla = False
+
+    d7 = _as_utc(rec.day7_completed_at)
+    if d7 is not None:
+        rec.day7_within_sla = (d7 - created_utc).total_seconds() <= 168 * 3600
+    else:
+        rec.day7_within_sla = False
+
+    age_hours = (now_utc - created_utc).total_seconds() / 3600.0
+    if d7 is not None:
+        rec.overall_sla_status = "Completed (1-3-7)" if rec.day7_within_sla else "Overdue"
+    elif d3 is not None:
+        rec.overall_sla_status = "Overdue" if age_hours > 168.0 else "Day 3 Done"
+    elif d1 is not None:
+        rec.overall_sla_status = "Overdue" if age_hours > 72.0 else "Day 1 Done"
+    else:
+        rec.overall_sla_status = "Overdue" if age_hours > 24.0 else "On Track"
+
+
+def _get_or_init_response_137(db: Session, case: MalariaCase) -> CaseResponse137:
+    rec = db.query(CaseResponse137).filter(CaseResponse137.case_id == case.id).first()
+    if rec:
+        return rec
+
+    rec = CaseResponse137(
+        case_id=case.id,
+        day1_notified_at=case.created_at or utcnow(),
+        day1_notified_by=case.reported_by or "ASHA Worker",
+        day1_within_sla=True,
+        day1_notes="Auto-initialized Day-1 notification on case record.",
+        overall_sla_status="Day 1 Done",
+    )
+    try:
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+        return rec
+    except IntegrityError:
+        db.rollback()
+        existing = db.query(CaseResponse137).filter(CaseResponse137.case_id == case.id).first()
+        if existing:
+            return existing
+        raise
+
+
 @router.get("", response_model=list[CaseOut])
 def list_cases(
     species: str | None = None,
+    disease_type: str | None = None,
     classification: str | None = None,
     ihip_form: str | None = None,
     district: str | None = None,
@@ -71,6 +146,8 @@ def list_cases(
     q = db.query(MalariaCase)
     if species:
         q = q.filter(MalariaCase.species == species)
+    if disease_type and disease_type.lower() not in {"all", "all diseases"}:
+        q = q.filter(MalariaCase.disease_type == disease_type)
     if classification:
         q = q.filter(MalariaCase.case_classification == classification)
     if ihip_form:
@@ -90,37 +167,58 @@ def preview_cdss(payload: CDSSPreviewRequest):
 
 
 @router.post("", response_model=CaseOut, status_code=201)
-def create_case(payload: CaseCreate, db: Session = Depends(get_db)):
-    cdss = compute_icmr_regimen(
-        age_years=payload.age_years,
-        weight_kg=payload.weight_kg,
-        pregnant=payload.pregnant,
-        pregnancy_trimester=payload.pregnancy_trimester,
-        g6pd_deficient=payload.g6pd_deficient,
-        severe_danger_signs=payload.severe_danger_signs,
-        state=payload.state,
-        species=payload.species,
-    )
+def create_case(payload: CaseCreate, request: Request, db: Session = Depends(get_db)):
+    disease_type = (payload.disease_type or "Malaria").strip() or "Malaria"
+    if disease_type.lower() == "malaria":
+        cdss = compute_icmr_regimen(
+            age_years=payload.age_years,
+            weight_kg=payload.weight_kg,
+            pregnant=payload.pregnant,
+            pregnancy_trimester=payload.pregnancy_trimester,
+            g6pd_deficient=payload.g6pd_deficient,
+            severe_danger_signs=payload.severe_danger_signs,
+            state=payload.state,
+            species=payload.species,
+        )
+        regimen_name = cdss.regimen_name
+        regimen_notes = cdss.regimen_notes
+        primaquine_blocked = cdss.primaquine_blocked
+        primaquine_block_reason = cdss.primaquine_block_reason
+        pq_total_days = cdss.pq_total_days
+    else:
+        info = DISEASE_BY_NAME.get(disease_type.lower())
+        regimen_name = f"{disease_type} — NCVBDC/IDSP Supportive Protocol"
+        regimen_notes = (
+            info["primary_treatment"]
+            if info
+            else f"Follow ICMR/NCVBDC/IDSP standard protocol for {disease_type}."
+        )
+        primaquine_blocked = False
+        primaquine_block_reason = ""
+        pq_total_days = 0
+
     uid = f"MLR-{uuid4().hex[:8].upper()}"
     form_type = "M2" if payload.test_type == "Microscopy" else "M1"
     slide_status = "Confirmed" if payload.test_type == "Microscopy" else (
-        "Not Required" if payload.species == "Negative" else "Pending"
+        "Not Required" if (payload.species == "Negative" or disease_type.lower() != "malaria") else "Pending"
     )
     initial_state = (
         "Referred"
         if payload.severe_danger_signs
-        else ("Cured" if payload.species == "Negative" else "Under Treatment")
+        else ("Cured" if (disease_type.lower() == "malaria" and payload.species == "Negative") else "Under Treatment")
     )
+    case_data = payload.model_dump()
+    case_data["disease_type"] = disease_type
     case = MalariaCase(
-        **payload.model_dump(),
+        **case_data,
         case_uid=uid,
         microscopy_slide_status=slide_status,
-        regimen_name=cdss.regimen_name,
-        regimen_notes=cdss.regimen_notes,
-        primaquine_blocked=cdss.primaquine_blocked,
-        primaquine_block_reason=cdss.primaquine_block_reason,
+        regimen_name=regimen_name,
+        regimen_notes=regimen_notes,
+        primaquine_blocked=primaquine_blocked,
+        primaquine_block_reason=primaquine_block_reason,
         pq_days_completed=0,
-        pq_total_days=cdss.pq_total_days,
+        pq_total_days=pq_total_days,
         ihip_form_type=form_type,
         ihip_sync_status="Synced",
         clinical_state=initial_state,
@@ -130,11 +228,22 @@ def create_case(payload: CaseCreate, db: Session = Depends(get_db)):
 
     for step in generate_care_plan_steps(
         species=payload.species,
-        regimen_name=cdss.regimen_name,
-        primaquine_blocked=cdss.primaquine_blocked,
+        regimen_name=regimen_name,
+        primaquine_blocked=primaquine_blocked,
         severe_danger_signs=payload.severe_danger_signs,
     ):
         db.add(CarePlanStep(case_id=case.id, **step))
+
+    db.add(
+        CaseResponse137(
+            case_id=case.id,
+            day1_notified_at=case.created_at or utcnow(),
+            day1_notified_by=payload.reported_by,
+            day1_within_sla=True,
+            day1_notes="Day-1 notification logged upon case registration.",
+            overall_sla_status="Day 1 Done",
+        )
+    )
 
     # Auto-detect 1km positive cluster for RRT Outbreak Alert
     if payload.species != "Negative":
@@ -165,6 +274,18 @@ def create_case(payload: CaseCreate, db: Session = Depends(get_db)):
 
     db.commit()
     db.refresh(case)
+    record_audit(
+        db,
+        actor_role="field_worker",
+        actor_name=payload.reported_by or "ASHA Worker",
+        action="CASE_CREATE",
+        resource=f"/api/cases/{case.case_uid}",
+        details=(
+            f"Disease={disease_type} | Species={payload.species} | "
+            f"Block={payload.block} | Village={payload.village}"
+        ),
+        ip_address=get_client_ip(request),
+    )
     return case
 
 
@@ -322,6 +443,7 @@ def get_case_dossier(case_id: int, db: Session = Depends(get_db)):
         .order_by(ScheduledVisit.scheduled_date.asc(), ScheduledVisit.id.asc())
         .all()
     )
+    resp_137 = _get_or_init_response_137(db, case)
     return {
         "case": CaseOut.model_validate(case),
         "care_plan": [CarePlanStepOut.model_validate(s) for s in care_plan],
@@ -329,7 +451,95 @@ def get_case_dossier(case_id: int, db: Session = Depends(get_db)):
         "weekly_reports": [WeeklyReportOut.model_validate(w) for w in weekly],
         "integration_logs": logs,
         "schedules": [ScheduledVisitOut.model_validate(v) for v in schedules],
+        "response_137": CaseResponse137Out.model_validate(resp_137),
     }
+
+
+@router.get("/{case_id}/response-137", response_model=CaseResponse137Out)
+def get_case_response_137(case_id: int, db: Session = Depends(get_db)):
+    case = db.query(MalariaCase).filter(MalariaCase.id == case_id).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return _get_or_init_response_137(db, case)
+
+
+def _apply_137_update(case: MalariaCase, rec: CaseResponse137, payload: CaseResponse137Update) -> None:
+    now = utcnow()
+    if payload.day1_notified_at is not None:
+        rec.day1_notified_at = payload.day1_notified_at
+    elif payload.mark_day1_done and rec.day1_notified_at is None:
+        rec.day1_notified_at = now
+    if payload.day1_notified_by is not None:
+        rec.day1_notified_by = payload.day1_notified_by
+    if payload.day1_notes is not None:
+        rec.day1_notes = payload.day1_notes
+
+    if payload.day3_investigated_at is not None:
+        rec.day3_investigated_at = payload.day3_investigated_at
+    elif payload.mark_day3_done or (
+        rec.day3_investigated_at is None
+        and any(
+            isinstance(v, str) and v.strip() != ""
+            for v in (
+                payload.day3_travel_history,
+                payload.day3_likely_source,
+                payload.day3_classification_confirmed,
+            )
+        )
+    ):
+        rec.day3_investigated_at = now
+    if payload.day3_investigated_by is not None:
+        rec.day3_investigated_by = payload.day3_investigated_by
+    if payload.day3_travel_history is not None:
+        rec.day3_travel_history = payload.day3_travel_history
+    if payload.day3_likely_source is not None:
+        rec.day3_likely_source = payload.day3_likely_source
+    if payload.day3_classification_confirmed:
+        rec.day3_classification_confirmed = payload.day3_classification_confirmed
+        case.case_classification = payload.day3_classification_confirmed
+    if payload.day3_notes is not None:
+        rec.day3_notes = payload.day3_notes
+
+    if payload.day7_completed_at is not None:
+        rec.day7_completed_at = payload.day7_completed_at
+    elif payload.mark_day7_done or (
+        rec.day7_completed_at is None
+        and (
+            (payload.day7_racd_screened_households or 0) > 0
+            or (payload.day7_racd_slides_or_rdts or 0) > 0
+        )
+    ):
+        rec.day7_completed_at = now
+    if payload.day7_completed_by is not None:
+        rec.day7_completed_by = payload.day7_completed_by
+    if payload.day7_racd_screened_households is not None:
+        rec.day7_racd_screened_households = payload.day7_racd_screened_households
+    if payload.day7_racd_slides_or_rdts is not None:
+        rec.day7_racd_slides_or_rdts = payload.day7_racd_slides_or_rdts
+    if payload.day7_vector_control_actions is not None:
+        rec.day7_vector_control_actions = payload.day7_vector_control_actions
+    if payload.day7_notes is not None:
+        rec.day7_notes = payload.day7_notes
+
+    _compute_137_status(case, rec)
+    rec.updated_at = now
+
+
+@router.put("/{case_id}/response-137", response_model=CaseResponse137Out)
+@router.patch("/{case_id}/response-137", response_model=CaseResponse137Out)
+def update_case_response_137(
+    case_id: int,
+    payload: CaseResponse137Update,
+    db: Session = Depends(get_db),
+):
+    case = db.query(MalariaCase).filter(MalariaCase.id == case_id).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    rec = _get_or_init_response_137(db, case)
+    _apply_137_update(case, rec, payload)
+    db.commit()
+    db.refresh(rec)
+    return rec
 
 
 @router.post("/{case_id}/reports", response_model=PatientReportOut, status_code=201)

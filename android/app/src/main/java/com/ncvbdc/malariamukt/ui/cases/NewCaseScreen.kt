@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -96,6 +99,7 @@ fun NewCaseScreen(session: AuthSession, onBack: () -> Unit, onCreated: (Int) -> 
     var village by rememberSaveable { mutableStateOf("Chintalaveedhi") }
     var lat by rememberSaveable { mutableStateOf("18.084") }
     var lon by rememberSaveable { mutableStateOf("82.663") }
+    var diseaseType by rememberSaveable { mutableStateOf("Malaria") }
     var testType by rememberSaveable { mutableStateOf("RDT") }
     var species by rememberSaveable { mutableStateOf("P. falciparum") }
     var classification by rememberSaveable { mutableStateOf("Indigenous") }
@@ -113,7 +117,12 @@ fun NewCaseScreen(session: AuthSession, onBack: () -> Unit, onCreated: (Int) -> 
     val ageD = age.toDoubleOrNull()
     val weightD = weight.toDoubleOrNull()
 
-    LaunchedEffect(ageD, weightD, pregnant, trimester, g6pd, severe, state, species) {
+    LaunchedEffect(diseaseType, ageD, weightD, pregnant, trimester, g6pd, severe, state, species) {
+        if (diseaseType != "Malaria") {
+            cdss = null
+            cdssLoading = false
+            return@LaunchedEffect
+        }
         if (ageD == null || weightD == null || weightD < 2) return@LaunchedEffect
         delay(350)
         cdssLoading = true
@@ -169,14 +178,50 @@ fun NewCaseScreen(session: AuthSession, onBack: () -> Unit, onCreated: (Int) -> 
             }
 
             FormSection("Diagnosis", Icons.Filled.Biotech, Brand.Pf) {
+                Label("Disease / Syndrome (NCVBDC & IDSP)")
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                ) {
+                    items(Options.diseases) { dis ->
+                        FilterChip(
+                            selected = diseaseType == dis,
+                            onClick = {
+                                diseaseType = dis
+                                testType = Options.testTypesForDisease(dis).first()
+                                species = Options.speciesForDisease(dis).first()
+                            },
+                            label = { Text(dis, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Brand.Navy.copy(alpha = 0.16f),
+                                selectedLabelColor = Brand.Navy,
+                            ),
+                        )
+                    }
+                }
                 Label("Test modality")
-                Segmented(listOf("RDT", "Microscopy"), testType) { testType = it }
-                Label("Parasite species")
+                val testOptions = Options.testTypesForDisease(diseaseType)
+                if (testOptions.size <= 2) {
+                    Segmented(testOptions, testType) { testType = it }
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        testOptions.forEach { t ->
+                            FilterChip(
+                                selected = testType == t,
+                                onClick = { testType = t },
+                                label = { Text(t) },
+                            )
+                        }
+                    }
+                }
+                Label(if (diseaseType == "Malaria") "Parasite species" else "Pathogen / Finding")
+                val speciesOptions = Options.speciesForDisease(diseaseType)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Options.species.forEach { sp ->
+                    speciesOptions.forEach { sp ->
+                        val chipColor = if (diseaseType == "Malaria") speciesColor(sp) else Brand.Teal
                         FilterChip(
                             selected = species == sp, onClick = { species = sp }, label = { Text(sp) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = speciesColor(sp).copy(alpha = 0.18f), selectedLabelColor = speciesColor(sp)),
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = chipColor.copy(alpha = 0.18f), selectedLabelColor = chipColor),
                         )
                     }
                 }
@@ -195,7 +240,25 @@ fun NewCaseScreen(session: AuthSession, onBack: () -> Unit, onCreated: (Int) -> 
                 SwitchRow("Severe danger signs", "Convulsions, altered sensorium, severe anaemia", severe, danger = true) { severe = it }
             }
 
-            CdssCard(cdss, cdssLoading)
+            if (diseaseType == "Malaria") {
+                CdssCard(cdss, cdssLoading)
+            } else {
+                AppCard(Modifier.fillMaxWidth(), containerColor = Brand.Teal.copy(alpha = 0.08f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(Icons.Filled.Verified, Brand.Teal)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("NCVBDC / IDSP Protocol", style = MaterialTheme.typography.labelMedium, color = Brand.Teal)
+                            Text("$diseaseType · $testType ($species)", style = MaterialTheme.typography.titleSmall)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Server will auto-populate ICMR/NCVBDC/IDSP clinical management notes and danger-sign guidance for $diseaseType upon save (antimalarials withheld).",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
 
             Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().clickable { consent = !consent }) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
@@ -233,6 +296,7 @@ fun NewCaseScreen(session: AuthSession, onBack: () -> Unit, onCreated: (Int) -> 
                                     pregnant = pregnant, pregnancyTrimester = if (pregnant) trimester else 0, g6pdDeficient = g6pd,
                                     severeDangerSigns = severe, state = state, district = district.trim(), block = block.trim(),
                                     village = village.trim(), latitude = latD!!, longitude = lonD!!, dpdpConsentGiven = consent,
+                                    diseaseType = diseaseType,
                                     testType = testType, species = species, caseClassification = classification, reportedBy = session.userName,
                                 )
                             )

@@ -15,8 +15,8 @@ android {
         applicationId = "com.ncvbdc.malariamukt"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.7.1"
+        versionCode = 29
+        versionName = "2.16.0"
     }
 
     flavorDimensions += "dist"
@@ -93,5 +93,10 @@ tasks.withType<Test>().configureEach {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
 }
+
+
+
+
+
 
 

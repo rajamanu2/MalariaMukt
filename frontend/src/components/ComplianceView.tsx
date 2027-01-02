@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Activity, ShieldCheck } from "lucide-react";
-import { api, IntegrationLog } from "../api";
+import { Activity, Lock, ShieldCheck } from "lucide-react";
+import { api, ComplianceAuditLog, IntegrationLog } from "../api";
 
 const CHECKLIST = [
   {
@@ -25,7 +25,7 @@ const CHECKLIST = [
   },
   {
     pillar: "GIGW 3.0 & STQC",
-    item: "3-Tier GoI Header, State Emblem, Skip-to-Main, A-/A/A+, High Contrast, EN/à¤¹à¤¿à¤‚à¤¦à¥€/à°¤à±†à°²à±à°—à±, Mandatory Policy Footer",
+    item: "3-Tier GoI Header, State Emblem, Skip-to-Main, A-/A/A+, High Contrast, EN/हिंदी/తెలుగు, Mandatory Policy Footer",
     status: "Active in Web Shell",
   },
   {
@@ -37,9 +37,18 @@ const CHECKLIST = [
 
 export function ComplianceView() {
   const [logs, setLogs] = useState<IntegrationLog[]>([]);
+  const [auditLogs, setAuditLogs] = useState<ComplianceAuditLog[]>([]);
+  const [retentionPolicy, setRetentionPolicy] = useState("CERT-In 185-Day Audit Log & DPDP Act 2023");
 
   useEffect(() => {
     api.listIntegrationLogs().then(setLogs).catch(() => {});
+    api
+      .listComplianceAuditLogs(50)
+      .then((res) => {
+        setAuditLogs(res.logs);
+        if (res.retention_policy) setRetentionPolicy(res.retention_policy);
+      })
+      .catch(() => {});
   }, []);
 
   return (
@@ -53,7 +62,7 @@ export function ComplianceView() {
         </div>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {CHECKLIST.map((row) => (
-            <div key={row.pillar} className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+            <div key={row.pillar} className="flex h-full flex-col justify-between rounded border border-[#E2E8F0] bg-[#F8FAFC] p-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase text-[#1B3A6B]">{row.pillar}</span>
                 <span className="rounded-full bg-[#DCFCE7] px-2.5 py-0.5 text-[11px] font-bold text-[#15803D]">
@@ -96,6 +105,72 @@ export function ComplianceView() {
                 </span>
               </div>
             ))}
+          </div>
+        )}
+      </div>
+
+      {/* CERT-In 185-Day Security & Access Audit Trail */}
+      <div className="gov-card rounded border border-[#E2E8F0] bg-white p-5 shadow-xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
+          <div className="flex items-center gap-2">
+            <Lock className="h-5 w-5 text-[#1B3A6B]" />
+            <h3 className="text-base font-bold text-[#0F172A]">
+              CERT-In 185-Day Security &amp; Access Audit Trail ({auditLogs.length})
+            </h3>
+          </div>
+          <span className="rounded-full bg-[#E8EEF7] px-2.5 py-0.5 text-[11px] font-bold text-[#1B3A6B]">
+            {retentionPolicy}
+          </span>
+        </div>
+        {auditLogs.length === 0 ? (
+          <p className="text-xs text-[#64748B]">
+            No security audit events logged yet. Logins, case entries, urgent escalations, and statutory CSV exports are recorded automatically.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b-2 border-[#D0D7E2] bg-[#F8FAFC] text-[11px] font-bold text-[#1B3A6B]">
+                  <th className="px-3 py-2">Event UID &amp; Timestamp</th>
+                  <th className="px-3 py-2">Actor</th>
+                  <th className="px-3 py-2">Action</th>
+                  <th className="px-3 py-2">Resource &amp; Details</th>
+                  <th className="px-3 py-2">IP</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF1F5]">
+                {auditLogs.map((ev) => (
+                  <tr key={ev.id} className="hover:bg-[#F8FAFC]">
+                    <td className="px-3 py-2">
+                      <div className="font-mono text-[11px] font-bold text-[#1B3A6B]">
+                        {ev.event_uid}
+                      </div>
+                      <div className="text-[10.5px] text-[#64748B]">
+                        {new Date(ev.created_at).toLocaleString()}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="font-semibold text-[#0F172A]">{ev.actor_name}</div>
+                      <div className="text-[10.5px] uppercase text-[#64748B]">{ev.actor_role}</div>
+                    </td>
+                    <td className="px-3 py-2">
+                      <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-bold text-[#1B3A6B]">
+                        {ev.action}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="font-mono text-[11px] text-[#334155]">{ev.resource}</div>
+                      {ev.details && (
+                        <div className="text-[10.5px] text-[#64748B]">{ev.details}</div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-[#475569]">
+                      {ev.ip_address}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

@@ -4,6 +4,7 @@ import {
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
+  Clock3,
   Download,
   FileUp,
   Pill,
@@ -19,6 +20,7 @@ import {
   AiScanResult,
   api,
   AuthSession,
+  CaseResponse137Update,
   IhipSyncResponse,
   PatientDossier,
 } from "../api";
@@ -49,7 +51,9 @@ const STATE_BADGE: Record<string, string> = {
 };
 
 export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Props) {
-  const [tab, setTab] = useState<"care" | "reports" | "schedules" | "weekly" | "interop">("care");
+  const isStaff = session.role !== "citizen";
+  const canClinicalOverride = isStaff && session.level >= 6;
+  const [tab, setTab] = useState<"care" | "sla137" | "reports" | "schedules" | "weekly" | "interop">("care");
   const [dossier, setDossier] = useState<PatientDossier | null>(null);
   const [fhirBundle, setFhirBundle] = useState<FhirBundleShape | null>(null);
   const [error, setError] = useState("");
@@ -96,6 +100,25 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
   const [syncingIhip, setSyncingIhip] = useState(false);
   const [pushingAbdm, setPushingAbdm] = useState(false);
 
+  // 1-3-7 Case Response SLA state
+  const [d1By, setD1By] = useState("");
+  const [d1Notes, setD1Notes] = useState("");
+  const [d3By, setD3By] = useState("");
+  const [d3Travel, setD3Travel] = useState("");
+  const [d3Source, setD3Source] = useState("");
+  const [d3Class, setD3Class] = useState<"" | "Indigenous" | "Imported" | "Relapse">("");
+  const [d3Notes, setD3Notes] = useState("");
+  const [d7By, setD7By] = useState("");
+  const [d7Households, setD7Households] = useState(0);
+  const [d7Slides, setD7Slides] = useState(0);
+  const [d7Vector, setD7Vector] = useState("");
+  const [d7Notes, setD7Notes] = useState("");
+  const [markD1Done, setMarkD1Done] = useState(false);
+  const [markD3Done, setMarkD3Done] = useState(false);
+  const [markD7Done, setMarkD7Done] = useState(false);
+  const [saving137, setSaving137] = useState(false);
+  const [saved137Msg, setSaved137Msg] = useState("");
+
   const loadDossier = async () => {
     if (!caseId) return;
     setError("");
@@ -109,6 +132,26 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
       setSchWorker(d.case.reported_by || "Village ASHA / ANM");
       const maxWk = d.weekly_reports.reduce((m, w) => Math.max(m, w.week_number), 0);
       setWkNum(maxWk + 1);
+      if (d.response_137) {
+        const r = d.response_137;
+        setD1By(r.day1_notified_by || d.case.reported_by || session.user_name);
+        setD1Notes(r.day1_notes || "");
+        setD3By(r.day3_investigated_by || "");
+        setD3Travel(r.day3_travel_history || "");
+        setD3Source(r.day3_likely_source || "");
+        setD3Class(
+          (r.day3_classification_confirmed as "" | "Indigenous" | "Imported" | "Relapse") || ""
+        );
+        setD3Notes(r.day3_notes || "");
+        setD7By(r.day7_completed_by || "");
+        setD7Households(r.day7_racd_screened_households || 0);
+        setD7Slides(r.day7_racd_slides_or_rdts || 0);
+        setD7Vector(r.day7_vector_control_actions || "");
+        setD7Notes(r.day7_notes || "");
+        setMarkD1Done(Boolean(r.day1_notified_at));
+        setMarkD3Done(Boolean(r.day3_investigated_at));
+        setMarkD7Done(Boolean(r.day7_completed_at));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load patient dossier");
     }
@@ -120,6 +163,7 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
       setIhipReceipt(null);
       setAbdmReceipt(null);
       setAiScan(null);
+      setSaved137Msg("");
       loadDossier();
     }
   }, [caseId]);
@@ -215,6 +259,63 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
     onUpdated();
   };
 
+  const handleSave137 = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving137(true);
+    setError("");
+    setSaved137Msg("");
+    try {
+      const resp137 = dossier.response_137;
+      const includeDay3 =
+        markD3Done ||
+        Boolean(resp137?.day3_investigated_at) ||
+        Boolean(d3By.trim() || d3Travel.trim() || d3Source.trim() || d3Class);
+      const includeDay7 =
+        markD7Done ||
+        Boolean(resp137?.day7_completed_at) ||
+        Boolean(
+          d7By.trim() ||
+            Number(d7Households) > 0 ||
+            Number(d7Slides) > 0 ||
+            d7Vector.trim() ||
+            d7Notes.trim()
+        );
+
+      const payload: CaseResponse137Update = {
+        day1_notified_by: d1By,
+        day1_notes: d1Notes,
+        mark_day1_done: markD1Done,
+      };
+
+      if (includeDay3) {
+        payload.day3_investigated_by = d3By.trim() || (markD3Done ? session.user_name : "");
+        payload.day3_travel_history = d3Travel;
+        payload.day3_likely_source = d3Source;
+        payload.day3_classification_confirmed = d3Class || null;
+        payload.day3_notes = d3Notes;
+        payload.mark_day3_done = markD3Done;
+      }
+
+      if (includeDay7) {
+        payload.day7_completed_by = d7By.trim() || (markD7Done ? session.user_name : "");
+        payload.day7_racd_screened_households = Number(d7Households) || 0;
+        payload.day7_racd_slides_or_rdts = Number(d7Slides) || 0;
+        payload.day7_vector_control_actions = d7Vector;
+        payload.day7_notes = d7Notes;
+        payload.mark_day7_done = markD7Done;
+      }
+
+      await api.updateResponse137(c.id, payload);
+      setSaved137Msg("1–3–7 Case Response SLA updated.");
+      await loadDossier();
+      onUpdated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update 1-3-7 SLA");
+    } finally {
+      setSaving137(false);
+    }
+  };
+
   const handleAiScan = async (reportId: number) => {
     setScanningId(reportId);
     setError("");
@@ -277,12 +378,12 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
       role="dialog"
       aria-modal="true"
       aria-labelledby="dossier-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/60 p-3 sm:p-4"
     >
-      <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded border border-[#94A3B8] bg-white shadow-xl">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded border border-[#94A3B8] bg-white shadow-xl">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#1B3A6B] px-5 py-3.5 text-white">
-          <div>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-[#1B3A6B] px-5 py-3.5 text-white">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3 id="dossier-title" className="text-base font-bold">
                 Patient Clinical Dossier — {c.case_uid} ({c.patient_name})
@@ -303,17 +404,18 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
             type="button"
             onClick={onClose}
             aria-label="Close dossier"
-            className="rounded bg-white/15 p-1.5 hover:bg-white/25"
+            className="shrink-0 rounded bg-white/15 p-1.5 hover:bg-white/25"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* 5 Dossier Tabs */}
-        <div className="flex flex-wrap border-b border-[#D0D7E2] bg-[#F8FAFC] px-4">
+        {/* 6 Dossier Tabs */}
+        <div className="flex shrink-0 flex-wrap border-b border-[#D0D7E2] bg-[#F8FAFC] px-4">
           {(
             [
               ["care", `Care Plan (${completedCount}/${dossier.care_plan.length})`],
+              ["sla137", `1–3–7 SLA (${dossier.response_137?.overall_sla_status || "Day 1 Done"})`],
               ["reports", `Uploaded Reports (${dossier.reports.length})`],
               ["schedules", `Schedule & Visits (${dossier.schedules.length})`],
               ["weekly", `Weekly Reports & State (${dossier.weekly_reports.length})`],
@@ -335,7 +437,7 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
           ))}
         </div>
 
-        <div className="space-y-4 p-5 text-xs">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-xs">
           {error && (
             <div className="rounded border-l-4 border-[#C0392B] bg-[#FDEDEC] p-2.5 font-semibold text-[#922B21]">
               {error}
@@ -373,7 +475,7 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
                     <input
                       type="checkbox"
                       checked={step.completed}
-                      disabled={session.level < 2}
+                      disabled={!isStaff}
                       onChange={() => handleToggleStep(step.id, step.completed)}
                       aria-label={`Mark ${step.title} completed`}
                       className="mt-0.5 h-4 w-4 accent-[#138808]"
@@ -399,13 +501,13 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
                 ))}
               </div>
 
-              {session.level >= 3 && (
+              {canClinicalOverride && (
                 <form
                   onSubmit={handleAddStep}
                   className="rounded border border-[#D0D7E2] bg-[#F8FAFC] p-3.5"
                 >
                   <div className="mb-2 font-bold text-[#1B3A6B]">
-                    + Add Custom Care Plan Step (MO / District Officer)
+                    + Add Custom Care Plan Step (PHC MO / District Officer L6+)
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <input
@@ -454,10 +556,315 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
             </div>
           )}
 
+          {/* TAB 1B: 1-3-7 CASE RESPONSE SLA */}
+          {tab === "sla137" && dossier.response_137 && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#D0D7E2] bg-[#F8FAFC] p-3.5">
+                <div className="flex items-center gap-2">
+                  <Clock3 className="h-4 w-4 text-[#1B3A6B]" />
+                  <div>
+                    <div className="font-bold text-[#1B3A6B]">
+                      Mandatory 1–3–7 Case Response SLA Tracker
+                    </div>
+                    <div className="text-[11px] text-[#475569]">
+                      Day 1 Notification (&le;24h) • Day 3 Investigation (&le;72h) • Day 7 Focus Response (&le;7d)
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                    dossier.response_137.overall_sla_status === "Completed (1-3-7)"
+                      ? "bg-[#DCFCE7] text-[#15803D]"
+                      : dossier.response_137.overall_sla_status === "Overdue"
+                        ? "bg-[#FEE2E2] text-[#BA1A1A]"
+                        : "bg-[#FEF3C7] text-[#92400E]"
+                  }`}
+                >
+                  SLA: {dossier.response_137.overall_sla_status}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                {/* Day 1 Card */}
+                <div className="rounded border border-[#D0D7E2] bg-white p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#1B3A6B]">Day 1 (&le;24h) Notification</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        dossier.response_137.day1_within_sla
+                          ? "bg-[#DCFCE7] text-[#15803D]"
+                          : "bg-[#FEE2E2] text-[#BA1A1A]"
+                      }`}
+                    >
+                      {dossier.response_137.day1_notified_at
+                        ? dossier.response_137.day1_within_sla
+                          ? "Within 24h SLA"
+                          : "Delayed"
+                        : "Pending"}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-[#475569]">
+                    By: <strong>{dossier.response_137.day1_notified_by || "—"}</strong>
+                  </p>
+                  <p className="text-[11px] text-[#64748B]">
+                    At:{" "}
+                    {dossier.response_137.day1_notified_at
+                      ? new Date(dossier.response_137.day1_notified_at).toLocaleString()
+                      : "Pending"}
+                  </p>
+                  {dossier.response_137.day1_notes && (
+                    <p className="mt-1 text-[11px] text-[#334155]">{dossier.response_137.day1_notes}</p>
+                  )}
+                </div>
+
+                {/* Day 3 Card */}
+                <div className="rounded border border-[#D0D7E2] bg-white p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#1B3A6B]">Day 3 (&le;72h) Investigation</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        dossier.response_137.day3_investigated_at
+                          ? dossier.response_137.day3_within_sla
+                            ? "bg-[#DCFCE7] text-[#15803D]"
+                            : "bg-[#FEE2E2] text-[#BA1A1A]"
+                          : "bg-[#FEF3C7] text-[#92400E]"
+                      }`}
+                    >
+                      {dossier.response_137.day3_investigated_at
+                        ? dossier.response_137.day3_within_sla
+                          ? "Within 72h SLA"
+                          : "Delayed"
+                        : "Pending"}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-[#475569]">
+                    Classification:{" "}
+                    <strong>{dossier.response_137.day3_classification_confirmed || c.case_classification}</strong>
+                  </p>
+                  <p className="text-[11px] text-[#475569]">
+                    Travel: <strong>{dossier.response_137.day3_travel_history || "Not recorded"}</strong>
+                  </p>
+                  <p className="text-[11px] text-[#475569]">
+                    Likely Source: <strong>{dossier.response_137.day3_likely_source || "Not recorded"}</strong>
+                  </p>
+                  {dossier.response_137.day3_notes && (
+                    <p className="mt-1 text-[11px] text-[#334155]">{dossier.response_137.day3_notes}</p>
+                  )}
+                </div>
+
+                {/* Day 7 Card */}
+                <div className="rounded border border-[#D0D7E2] bg-white p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#1B3A6B]">Day 7 (&le;7d) Focus Response</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        dossier.response_137.day7_completed_at
+                          ? dossier.response_137.day7_within_sla
+                            ? "bg-[#DCFCE7] text-[#15803D]"
+                            : "bg-[#FEE2E2] text-[#BA1A1A]"
+                          : "bg-[#FEF3C7] text-[#92400E]"
+                      }`}
+                    >
+                      {dossier.response_137.day7_completed_at
+                        ? dossier.response_137.day7_within_sla
+                          ? "Within 7d SLA"
+                          : "Delayed"
+                        : "Pending"}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-[#475569]">
+                    RACD Screened: <strong>{dossier.response_137.day7_racd_screened_households} HH</strong> •{" "}
+                    <strong>{dossier.response_137.day7_racd_slides_or_rdts} Slides/RDTs</strong>
+                  </p>
+                  <p className="text-[11px] text-[#475569]">
+                    Actions: <strong>{dossier.response_137.day7_vector_control_actions || "Pending"}</strong>
+                  </p>
+                  {dossier.response_137.day7_notes && (
+                    <p className="mt-1 text-[11px] text-[#334155]">{dossier.response_137.day7_notes}</p>
+                  )}
+                </div>
+              </div>
+
+              {saved137Msg && (
+                <div className="rounded border-l-4 border-[#138808] bg-[#F0FDF4] p-2.5 font-semibold text-[#15803D]">
+                  {saved137Msg}
+                </div>
+              )}
+
+              {isStaff && (
+                <form
+                  onSubmit={handleSave137}
+                  className="space-y-3 rounded border border-[#D0D7E2] bg-[#F8FAFC] p-4"
+                >
+                  <div className="font-bold text-[#1B3A6B]">
+                    Update 1–3–7 Response Log (Staff Accountability)
+                  </div>
+
+                  {/* Day 1 fields */}
+                  <div className="rounded border border-[#E2E8F0] bg-white p-3">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="font-bold text-[#0F172A]">Day 1 — Notification (&le;24h)</span>
+                      <label className="flex items-center gap-1.5 font-semibold text-[#15803D]">
+                        <input
+                          type="checkbox"
+                          checked={markD1Done}
+                          onChange={(e) => setMarkD1Done(e.target.checked)}
+                          className="accent-[#138808]"
+                        />
+                        Mark Day 1 Complete
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        placeholder="Notified By (ASHA / ANM)"
+                        value={d1By}
+                        onChange={(e) => setD1By(e.target.value)}
+                        className="rounded border border-[#B8C3D4] px-2.5 py-1.5"
+                      />
+                      <input
+                        placeholder="Day-1 notification notes"
+                        value={d1Notes}
+                        onChange={(e) => setD1Notes(e.target.value)}
+                        className="rounded border border-[#B8C3D4] px-2.5 py-1.5"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Day 3 fields */}
+                  <div className="rounded border border-[#E2E8F0] bg-white p-3">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="font-bold text-[#0F172A]">Day 3 — Case Investigation (&le;72h)</span>
+                      <label className="flex items-center gap-1.5 font-semibold text-[#15803D]">
+                        <input
+                          type="checkbox"
+                          checked={markD3Done}
+                          onChange={(e) => setMarkD3Done(e.target.checked)}
+                          className="accent-[#138808]"
+                        />
+                        Mark Day 3 Complete
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        placeholder="Investigated By (MTS / HS / MO)"
+                        value={d3By}
+                        onChange={(e) => setD3By(e.target.value)}
+                        className="rounded border border-[#B8C3D4] px-2.5 py-1.5"
+                      />
+                      <select
+                        aria-label="Confirmed Classification"
+                        value={d3Class}
+                        onChange={(e) =>
+                          setD3Class(e.target.value as "" | "Indigenous" | "Imported" | "Relapse")
+                        }
+                        className="rounded border border-[#B8C3D4] bg-white px-2.5 py-1.5"
+                      >
+                        <option value="">Select Confirmed Classification…</option>
+                        <option value="Indigenous">Indigenous</option>
+                        <option value="Imported">Imported</option>
+                        <option value="Relapse">Relapse</option>
+                      </select>
+                      <input
+                        placeholder="Travel History (e.g. None (Local) / Forest / Interstate)"
+                        value={d3Travel}
+                        onChange={(e) => setD3Travel(e.target.value)}
+                        className="rounded border border-[#B8C3D4] px-2.5 py-1.5"
+                      />
+                      <input
+                        placeholder="Likely Source (e.g. Local Stream / Odisha Border)"
+                        value={d3Source}
+                        onChange={(e) => setD3Source(e.target.value)}
+                        className="rounded border border-[#B8C3D4] px-2.5 py-1.5"
+                      />
+                    </div>
+                    <input
+                      placeholder="Day-3 investigation notes"
+                      value={d3Notes}
+                      onChange={(e) => setD3Notes(e.target.value)}
+                      className="mt-2 w-full rounded border border-[#B8C3D4] px-2.5 py-1.5"
+                    />
+                  </div>
+
+                  {/* Day 7 fields */}
+                  <div className="rounded border border-[#E2E8F0] bg-white p-3">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="font-bold text-[#0F172A]">Day 7 — Focus Response &amp; RACD (&le;7d)</span>
+                      <label className="flex items-center gap-1.5 font-semibold text-[#15803D]">
+                        <input
+                          type="checkbox"
+                          checked={markD7Done}
+                          onChange={(e) => setMarkD7Done(e.target.checked)}
+                          className="accent-[#138808]"
+                        />
+                        Mark Day 7 Complete
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <input
+                        placeholder="Completed By (MPHW / MTS)"
+                        value={d7By}
+                        onChange={(e) => setD7By(e.target.value)}
+                        className="rounded border border-[#B8C3D4] px-2.5 py-1.5"
+                      />
+                      <div>
+                        <label className="block text-[10px] font-semibold text-[#475569]">
+                          RACD Households Screened
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={d7Households}
+                          onChange={(e) => setD7Households(Number(e.target.value))}
+                          className="w-full rounded border border-[#B8C3D4] px-2.5 py-1"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-[#475569]">
+                          Slides / RDTs Collected
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={d7Slides}
+                          onChange={(e) => setD7Slides(Number(e.target.value))}
+                          className="w-full rounded border border-[#B8C3D4] px-2.5 py-1"
+                        />
+                      </div>
+                    </div>
+                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        placeholder="Focal Vector Control Actions (IRS / LLIN / Friday Dry Day / Temephos)"
+                        value={d7Vector}
+                        onChange={(e) => setD7Vector(e.target.value)}
+                        className="rounded border border-[#B8C3D4] px-2.5 py-1.5"
+                      />
+                      <input
+                        placeholder="Day-7 focus response notes"
+                        value={d7Notes}
+                        onChange={(e) => setD7Notes(e.target.value)}
+                        className="rounded border border-[#B8C3D4] px-2.5 py-1.5"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={saving137}
+                      className="rounded bg-[#1B3A6B] px-4 py-2 font-bold text-white hover:bg-[#12284C] disabled:opacity-50"
+                    >
+                      {saving137 ? "Saving 1–3–7 SLA…" : "Save 1–3–7 Response"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
           {/* TAB 2: UPLOADED REPORTS */}
           {tab === "reports" && (
             <div className="space-y-4">
-              {session.level >= 2 && (
+              {isStaff && (
                 <form
                   onSubmit={handleUploadReport}
                   className="rounded border border-[#D0D7E2] bg-[#F8FAFC] p-3.5"
@@ -608,7 +1015,7 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
                         </li>
                       ))}
                     </ul>
-                    {session.level >= 2 && (
+                    {isStaff && (
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] text-[#64748B]">
                           Clinical Decision-Assist: requires ANM / PHC MO approval before booking.
@@ -633,7 +1040,7 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
           {/* TAB 3: SCHEDULE & VISITS */}
           {tab === "schedules" && (
             <div className="space-y-4">
-              {session.level >= 2 && (
+              {isStaff && (
                 <form
                   onSubmit={handleManualBook}
                   className="rounded border border-[#D0D7E2] bg-[#F8FAFC] p-3.5"
@@ -730,7 +1137,7 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
                           Booked by {v.booked_by} {v.notes ? `• ${v.notes}` : ""}
                         </p>
                       </div>
-                      {session.level >= 2 && v.status === "Scheduled" && (
+                      {isStaff && v.status === "Scheduled" && (
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
@@ -766,10 +1173,10 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
           {/* TAB 3: WEEKLY REPORTS & STATE */}
           {tab === "weekly" && (
             <div className="space-y-4">
-              {session.level >= 3 && (
+              {canClinicalOverride && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#D0D7E2] bg-[#FFF8E7] p-3">
                   <span className="font-bold text-[#5A3A00]">
-                    PHC MO / Officer Quick Update (Clinical State &amp; M2 Microscopy):
+                    PHC MO / District Officer Quick Update (Clinical State &amp; M2 Microscopy, L6+):
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <select
@@ -806,7 +1213,7 @@ export function PatientDossierModal({ caseId, session, onClose, onUpdated }: Pro
                 </div>
               )}
 
-              {session.level >= 2 && (
+              {isStaff && (
                 <form
                   onSubmit={handleAddWeekly}
                   className="rounded border border-[#D0D7E2] bg-[#F8FAFC] p-3.5"

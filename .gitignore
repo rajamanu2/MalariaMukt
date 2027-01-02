@@ -4,6 +4,8 @@ venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+backend/uploads/
+backend/*.db
 
 # Node / Frontend
 node_modules/

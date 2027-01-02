@@ -12,34 +12,32 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.embeddings_store import SovereignEmbeddingIndex
+from app.langgraph_agent import run_langgraph_agent
 from app.models import (
     CarePlanStep,
+    CaseResponse137,
     CitizenDocument,
+    FieldInspection,
     HazardReport,
     MalariaCase,
     PatientReport,
     RRTAlert,
     ScheduledVisit,
     StockItem,
+    VectorControlLog,
+    WorkCalendarTask,
+)
+from app.nlp_chunker import (
+    SemanticChunk,
+    chunk_markdown_document,
+    extract_clinical_entities,
+    tokenize_clinical,
 )
 
 SUPPORTED_EXTENSIONS = {".md", ".txt", ".csv", ".json"}
-STOPWORDS = {
-    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has",
-    "he", "in", "is", "it", "its", "of", "on", "or", "that", "the", "to",
-    "was", "were", "will", "with", "what", "how", "when", "where", "who",
-    "which", "can", "do", "does", "about", "this", "these", "those", "tell",
-    "me", "please", "give", "show", "i", "we", "you", "your",
-}
-
-
-@dataclass
-class RagChunk:
-    folder: str
-    file: str
-    section: str
-    text: str
-    tokens: list[str]
+RagChunk = SemanticChunk
+_INDEX_CACHE: tuple[int, SovereignEmbeddingIndex] | None = None
 
 
 def _resolve_folder(folder_name: str) -> Path | None:
@@ -55,93 +53,13 @@ def _resolve_folder(folder_name: str) -> Path | None:
     return None
 
 
-def _stem_token(word: str) -> str:
-    """Lightweight suffix normalization for English clinical/portal terms."""
-    if word.endswith("tion") and len(word) > 6:
-        return word[:-3]  # prevention -> prevent, protection -> protect
-    if word.endswith("ment") and len(word) > 6:
-        return word[:-4]  # treatment -> treat
-    if word.endswith("ing") and len(word) > 5:
-        return word[:-3]
-    if word.endswith("ed") and len(word) > 4:
-        return word[:-2]  # uploaded -> upload
-    if word.endswith("ies") and len(word) > 4:
-        return word[:-3] + "y"
-    if word.endswith("s") and not word.endswith("ss") and len(word) > 3:
-        return word[:-1]  # reports -> report, cases -> case
-    return word
-
-
 def _tokenize(text: str) -> list[str]:
-    words = re.findall(r"[a-z0-9]+", text.lower())
-    return [_stem_token(w) for w in words if len(w) > 1 and w not in STOPWORDS]
+    return tokenize_clinical(text)
 
 
-def _split_markdown_chunks(folder: str, rel_file: str, raw_text: str) -> list[RagChunk]:
-    """Split text into section-aware chunks."""
-    chunks: list[RagChunk] = []
-    doc_title = ""
-    current_section = "Overview"
-    buffer: list[str] = []
-
-    def flush() -> None:
-        body = "\n".join(buffer).strip()
-        if not body:
-            return
-        token_prefix = f"{rel_file} {doc_title} {current_section}".strip()
-        # Split oversized sections into ~700-char paragraphs
-        if len(body) <= 850:
-            chunks.append(
-                RagChunk(
-                    folder=folder,
-                    file=rel_file,
-                    section=current_section,
-                    text=body,
-                    tokens=_tokenize(f"{token_prefix} {body}"),
-                )
-            )
-        else:
-            paras = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
-            acc = ""
-            for p in paras:
-                if acc and len(acc) + len(p) > 750:
-                    chunks.append(
-                        RagChunk(
-                            folder=folder,
-                            file=rel_file,
-                            section=current_section,
-                            text=acc.strip(),
-                            tokens=_tokenize(f"{token_prefix} {acc}"),
-                        )
-                    )
-                    acc = p
-                else:
-                    acc = f"{acc}\n\n{p}".strip() if acc else p
-            if acc:
-                chunks.append(
-                    RagChunk(
-                        folder=folder,
-                        file=rel_file,
-                        section=current_section,
-                        text=acc.strip(),
-                        tokens=_tokenize(f"{token_prefix} {acc}"),
-                    )
-                )
-
-    for line in raw_text.splitlines():
-        heading = re.match(r"^(#{1,3})\s+(.+)$", line.strip())
-        if heading:
-            flush()
-            buffer.clear()
-            level = len(heading.group(1))
-            title_text = heading.group(2).strip()
-            if level == 1 and not doc_title:
-                doc_title = title_text
-            current_section = title_text
-        else:
-            buffer.append(line)
-    flush()
-    return chunks
+def _split_markdown_chunks(folder: str, rel_file: str, raw_text: str) -> list[SemanticChunk]:
+    """Split text into sentence- and table-safe semantic chunks."""
+    return chunk_markdown_document(folder, rel_file, raw_text)
 
 
 def load_corpus() -> tuple[list[RagChunk], list[dict[str, Any]]]:
@@ -172,6 +90,16 @@ def load_corpus() -> tuple[list[RagChunk], list[dict[str, Any]]]:
                 }
             )
     return all_chunks, source_files
+
+
+def get_embedding_index() -> SovereignEmbeddingIndex:
+    """Return cached SovereignEmbeddingIndex over context/knowledge_base/malaria_report_kb."""
+    global _INDEX_CACHE
+    chunks, files = load_corpus()
+    sig = hash((len(chunks), sum(f["bytes"] for f in files)))
+    if _INDEX_CACHE is None or _INDEX_CACHE[0] != sig:
+        _INDEX_CACHE = (sig, SovereignEmbeddingIndex(chunks))
+    return _INDEX_CACHE[1]
 
 
 def list_knowledge_sources() -> dict[str, Any]:
@@ -301,6 +229,33 @@ def get_live_db_stats(db: Session) -> dict[str, Any]:
             .scalar()
             or 0
         )
+        responses_137_total = db.query(func.count(CaseResponse137.id)).scalar() or 0
+        responses_137_completed = (
+            db.query(func.count(CaseResponse137.id))
+            .filter(CaseResponse137.overall_sla_status == "Completed (1-3-7)")
+            .scalar()
+            or 0
+        )
+        field_inspections_total = db.query(func.count(FieldInspection.id)).scalar() or 0
+        field_inspections_compliant = (
+            db.query(func.count(FieldInspection.id))
+            .filter(FieldInspection.status == "Compliant")
+            .scalar()
+            or 0
+        )
+        pending_calendar_tasks = (
+            db.query(func.count(WorkCalendarTask.id))
+            .filter(WorkCalendarTask.status != "Completed")
+            .scalar()
+            or 0
+        )
+        overdue_calendar_tasks = (
+            db.query(func.count(WorkCalendarTask.id))
+            .filter(WorkCalendarTask.status == "Overdue")
+            .scalar()
+            or 0
+        )
+        vector_control_logs = db.query(func.count(VectorControlLog.id)).scalar() or 0
         return {
             "total_cases": total_cases,
             "asr_cases": asr_cases,
@@ -309,6 +264,13 @@ def get_live_db_stats(db: Session) -> dict[str, Any]:
             "active_rrt_alerts": active_alerts,
             "low_stock_items": low_stock_items,
             "open_hazard_reports": open_hazard_reports,
+            "responses_137_total": responses_137_total,
+            "responses_137_completed": responses_137_completed,
+            "field_inspections_total": field_inspections_total,
+            "field_inspections_compliant": field_inspections_compliant,
+            "pending_calendar_tasks": pending_calendar_tasks,
+            "overdue_calendar_tasks": overdue_calendar_tasks,
+            "vector_control_logs": vector_control_logs,
         }
     except Exception:
         return {
@@ -319,6 +281,13 @@ def get_live_db_stats(db: Session) -> dict[str, Any]:
             "active_rrt_alerts": 0,
             "low_stock_items": 0,
             "open_hazard_reports": 0,
+            "responses_137_total": 0,
+            "responses_137_completed": 0,
+            "field_inspections_total": 0,
+            "field_inspections_compliant": 0,
+            "pending_calendar_tasks": 0,
+            "overdue_calendar_tasks": 0,
+            "vector_control_logs": 0,
         }
 
 
@@ -336,12 +305,28 @@ def _resolve_patient_abha(db: Session, abha_id: str | None, query: str) -> str |
     return None
 
 
+def _make_patient_chunk(folder: str, file: str, section: str, text: str, idx: int) -> SemanticChunk:
+    return SemanticChunk(
+        chunk_id=f"{folder}/{file}#{idx}",
+        folder=folder,
+        file=file,
+        section=section,
+        doc_title=section,
+        chunk_index=idx,
+        text=text,
+        tokens=_tokenize(f"{section} {text}"),
+        entities=extract_clinical_entities(f"{section} {text}"),
+    )
+
+
 def _build_patient_chunks(
-    db: Session,
+    db: Session | None,
     abha_id: str | None,
     patient_name: str | None,
     query: str,
 ) -> tuple[list[RagChunk], str | None]:
+    if db is None:
+        return [], None
     target_abha = _resolve_patient_abha(db, abha_id, query)
     if not target_abha:
         return [], None
@@ -369,12 +354,12 @@ def _build_patient_chunks(
             + "."
         )
         chunks.append(
-            RagChunk(
-                folder=folder_label,
-                file=f"{c.case_uid}_record.txt",
-                section=f"Case {c.case_uid} ({c.patient_name})",
-                text=body,
-                tokens=_tokenize(body),
+            _make_patient_chunk(
+                folder_label,
+                f"{c.case_uid}_record.txt",
+                f"Case {c.case_uid} ({c.patient_name})",
+                body,
+                len(chunks),
             )
         )
 
@@ -386,12 +371,12 @@ def _build_patient_chunks(
             ]
             step_text = f"Care plan for {c.patient_name} ({c.case_uid}):\n" + "\n".join(step_lines)
             chunks.append(
-                RagChunk(
-                    folder=folder_label,
-                    file=f"{c.case_uid}_care_plan.txt",
-                    section="Care Plan & Daily Schedule",
-                    text=step_text,
-                    tokens=_tokenize(step_text),
+                _make_patient_chunk(
+                    folder_label,
+                    f"{c.case_uid}_care_plan.txt",
+                    "Care Plan & Daily Schedule",
+                    step_text,
+                    len(chunks),
                 )
             )
 
@@ -403,12 +388,12 @@ def _build_patient_chunks(
             ]
             v_text = f"Scheduled visits for {c.patient_name}:\n" + "\n".join(v_lines)
             chunks.append(
-                RagChunk(
-                    folder=folder_label,
-                    file=f"{c.case_uid}_visits.txt",
-                    section="Follow-Up Visits",
-                    text=v_text,
-                    tokens=_tokenize(v_text),
+                _make_patient_chunk(
+                    folder_label,
+                    f"{c.case_uid}_visits.txt",
+                    "Follow-Up Visits",
+                    v_text,
+                    len(chunks),
                 )
             )
 
@@ -433,12 +418,12 @@ def _build_patient_chunks(
                 + (f"Extracted Text: {extracted_snippet}" if extracted_snippet else "")
             )
             chunks.append(
-                RagChunk(
-                    folder=folder_label,
-                    file=r.file_name,
-                    section=f"Lab Report: {r.report_type}",
-                    text=r_text,
-                    tokens=_tokenize(r_text),
+                _make_patient_chunk(
+                    folder_label,
+                    r.file_name,
+                    f"Lab Report: {r.report_type}",
+                    r_text,
+                    len(chunks),
                 )
             )
 
@@ -458,12 +443,12 @@ def _build_patient_chunks(
             f"Content: {d.extracted_text[:1200]}"
         )
         chunks.append(
-            RagChunk(
-                folder=folder_label,
-                file=f"{d.folder}/{d.file_name}",
-                section=f"Vault: {d.title}",
-                text=d_text,
-                tokens=_tokenize(d_text),
+            _make_patient_chunk(
+                folder_label,
+                f"{d.folder}/{d.file_name}",
+                f"Vault: {d.title}",
+                d_text,
+                len(chunks),
             )
         )
 
@@ -481,12 +466,12 @@ def _build_patient_chunks(
         ]
         h_text = f"Danger & cleanup reports by {resolved_name or target_abha}:\n" + "\n".join(h_lines)
         chunks.append(
-            RagChunk(
-                folder=folder_label,
-                file="danger_reports.txt",
-                section="Danger & Cleanup Reports",
-                text=h_text,
-                tokens=_tokenize(h_text),
+            _make_patient_chunk(
+                folder_label,
+                "danger_reports.txt",
+                "Danger & Cleanup Reports",
+                h_text,
+                len(chunks),
             )
         )
 
@@ -521,75 +506,30 @@ def answer_query(
     top_k: int = 4,
     abha_id: str | None = None,
     patient_name: str | None = None,
+    doc_id: int | None = None,
+    lang_code: str = "en",
+    role: str = "citizen",
+    current_screen: str = "",
+    disease: str | None = None,
 ) -> dict[str, Any]:
-    """Retrieve grounded context/knowledge_base + patient folder passages and build an answer."""
-    chunks, _ = load_corpus()
+    """Retrieve grounded context/knowledge_base + patient folder passages via 6-node LangGraph StateGraph."""
+    index = get_embedding_index()
     patient_chunks, patient_snapshot = _build_patient_chunks(db, abha_id, patient_name, query)
-    combined_chunks = patient_chunks + chunks
-
     live_stats = get_live_db_stats(db)
-    q_lower = query.lower()
-    wants_live_stats = any(
-        kw in q_lower
-        for kw in (
-            "how many", "count", "stat", "live", "current", "today", "total",
-            "alert", "stock", "case", "asr", "district", "status", "hazard", "cleanup",
-        )
+
+    return run_langgraph_agent(
+        query=query,
+        db=db,
+        index=index,
+        patient_chunks=patient_chunks,
+        patient_snapshot=patient_snapshot,
+        live_stats=live_stats,
+        top_k=top_k,
+        abha_id=abha_id,
+        patient_name=patient_name,
+        doc_id=doc_id,
+        lang_code=lang_code,
+        role=role,
+        current_screen=current_screen,
+        disease=disease,
     )
-    wants_patient_snapshot = bool(patient_snapshot) and any(
-        kw in q_lower
-        for kw in (
-            "my", "me", "report", "scan", "folder", "vault", "document", "upload",
-            "treatment", "dose", "medicine", "visit", "danger", "cleanup", "water",
-            "mosquito", "status", "summary", "summarize", "record", "abha",
-        )
-    )
-    hits = _bm25_search(query, combined_chunks, top_k=top_k, boost_patient=wants_patient_snapshot)
-
-    sections: list[str] = []
-    if wants_patient_snapshot and patient_snapshot:
-        sections.append(patient_snapshot)
-    if wants_live_stats and not abha_id:
-        sections.append(
-            "**Live Portal Surveillance Snapshot:** "
-            f"{live_stats['total_cases']} total cases ({live_stats['asr_cases']} in ASR District; "
-            f"{live_stats['pf_cases']} Pf, {live_stats['pv_cases']} Pv), "
-            f"{live_stats['active_rrt_alerts']} active RRT alert(s), "
-            f"{live_stats['open_hazard_reports']} open cleanup report(s), "
-            f"and {live_stats['low_stock_items']} low-stock item(s)."
-        )
-
-    if hits:
-        for idx, (chunk, _score) in enumerate(hits, start=1):
-            clean_body = re.sub(r"\n{3,}", "\n\n", chunk.text).strip()
-            if idx == 1:
-                sections.append(f"**{chunk.section}** (`{chunk.folder}/{chunk.file}`):\n{clean_body}")
-            else:
-                # Keep secondary snippets concise
-                summary_line = clean_body.splitlines()[0][:260]
-                if len(clean_body) > 260:
-                    summary_line += "..."
-                sections.append(f"- **{chunk.section}** (`{chunk.folder}/{chunk.file}`): {summary_line}")
-    else:
-        sections.append(
-            "I could not find an exact match in the malaria health guide. "
-            "Try asking about ICMR drug regimens (Pf/Pv/severe), ASR District blocks, "
-            "IHIP/ABDM FHIR sync, LLIN/IRS prevention, or portal workflows."
-        )
-
-    sources = [
-        {
-            "folder": chunk.folder,
-            "file": chunk.file,
-            "section": chunk.section,
-            "score": score,
-            "snippet": chunk.text[:220] + ("..." if len(chunk.text) > 220 else ""),
-        }
-        for chunk, score in hits
-    ]
-
-    return {
-        "answer": "\n\n".join(sections),
-        "sources": sources,
-        "live_stats": live_stats,
-    }
