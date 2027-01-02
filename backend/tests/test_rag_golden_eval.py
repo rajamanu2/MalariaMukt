@@ -111,3 +111,32 @@ def test_newly_added_who_ncvbdc_icmr_resources_rag():
             assert body["intent"] != "off_topic_redirect"
             cited = {s.get("file", "") for s in body.get("sources", [])}
             assert expected_file in cited, f"Expected {expected_file}, got {cited}"
+
+
+def test_deep_resistance_lf_je_and_stop_diarrhoea_rag():
+    with TestClient(app) as client:
+        cases = [
+            (
+                "What is the WHO 5% pfhrp2 deletion threshold for switching to pLDH RDTs and how are pfkelch13 mutations monitored in TES?",
+                "who_icmr_malaria_drug_and_rdt_resistance_pfhrp2_tes.md",
+            ),
+            (
+                "What is the NCVBDC IDA triple-drug MDA regimen for Lymphatic Filariasis and why is PKDL a reservoir for Kala-Azar?",
+                "ncvbdc_filariasis_ida_mda_and_kala_azar_pkdl_elimination.md",
+            ),
+            (
+                "What is the UIP SA 14-14-2 vaccine schedule for Japanese Encephalitis, mannitol ICP care in AES, and Zika fetal ultrasound guidance?",
+                "ncvbdc_je_aes_icu_uip_vaccine_and_zika_pregnancy.md",
+            ),
+            (
+                "What is the MoHFW STOP Diarrhoea Campaign Plan A B C ORS Zinc protocol and halazone water chlorination for cholera?",
+                "mohfw_stop_diarrhoea_campaign_cholera_and_anemia_malaria.md",
+            ),
+        ]
+        for q, expected_file in cases:
+            res = client.post("/api/chat", json={"message": q, "top_k": 4})
+            assert res.status_code == 200
+            body = res.json()
+            assert body["intent"] != "off_topic_redirect"
+            cited = {s.get("file", "") for s in body.get("sources", [])}
+            assert expected_file in cited, f"Expected {expected_file}, got {cited}"
