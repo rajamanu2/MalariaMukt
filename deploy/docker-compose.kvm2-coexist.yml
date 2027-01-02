@@ -50,8 +50,8 @@ services:
       - uploads_data:/app/uploads
       - ../models:/app/models
       - ../frontend/dist:/app/frontend/dist:ro
-      - ../context:/app/context:ro
-      - ../knowledge_base:/app/knowledge_base:ro
+      - ../context:/app/context
+      - ../knowledge_base:/app/knowledge_base
       - ../malaria_report_kb:/app/malaria_report_kb:ro
     restart: unless-stopped
 

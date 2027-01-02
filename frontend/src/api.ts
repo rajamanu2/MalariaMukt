@@ -1409,6 +1409,31 @@ export const api = {
   listDiseases: () =>
     fetch("/api/diseases").then((r) => json<DiseaseCatalogResponse>(r)),
   listChatSources: () => fetch("/api/chat/sources").then((r) => json<ChatSourcesInventory>(r)),
+  uploadKnowledgeFile: (
+    file: File,
+    folder: "knowledge_base" | "context" = "knowledge_base",
+    uploadedBy = "DMHO / Officer",
+    role = "dmho"
+  ) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("folder", folder);
+    fd.append("uploaded_by", uploadedBy);
+    fd.append("role", role);
+    return fetch("/api/chat/upload-knowledge", {
+      method: "POST",
+      body: fd,
+    }).then((r) =>
+      json<{
+        status: string;
+        folder: string;
+        file: string;
+        chunks_added: number;
+        total_files: number;
+        total_chunks: number;
+      }>(r)
+    );
+  },
   sendChat: (
     message: string,
     opts?:

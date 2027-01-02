@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Activity, Lock, ShieldCheck } from "lucide-react";
-import { api, ComplianceAuditLog, IntegrationLog } from "../api";
+import { Activity, BookOpen, Lock, ShieldCheck, Upload } from "lucide-react";
+import { api, ChatSourcesInventory, ComplianceAuditLog, IntegrationLog } from "../api";
 
 const CHECKLIST = [
   {
@@ -39,9 +39,15 @@ export function ComplianceView() {
   const [logs, setLogs] = useState<IntegrationLog[]>([]);
   const [auditLogs, setAuditLogs] = useState<ComplianceAuditLog[]>([]);
   const [retentionPolicy, setRetentionPolicy] = useState("CERT-In 185-Day Audit Log & DPDP Act 2023");
+  const [kbInfo, setKbInfo] = useState<ChatSourcesInventory | null>(null);
+  const [kbFolder, setKbFolder] = useState<"knowledge_base" | "context">("knowledge_base");
+  const [kbFile, setKbFile] = useState<File | null>(null);
+  const [kbBusy, setKbBusy] = useState(false);
+  const [kbStatus, setKbStatus] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadAll = () => {
     api.listIntegrationLogs().then(setLogs).catch(() => {});
+    api.listChatSources().then(setKbInfo).catch(() => {});
     api
       .listComplianceAuditLogs(50)
       .then((res) => {
@@ -49,7 +55,30 @@ export function ComplianceView() {
         if (res.retention_policy) setRetentionPolicy(res.retention_policy);
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadAll();
   }, []);
+
+  const handleUploadKb = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!kbFile || kbBusy) return;
+    setKbBusy(true);
+    setKbStatus(null);
+    try {
+      const res = await api.uploadKnowledgeFile(kbFile, kbFolder);
+      setKbStatus(
+        `Indexed ${res.folder}/${res.file} (+${res.chunks_added} chunks). Total RAG corpus: ${res.total_files} files / ${res.total_chunks} chunks.`
+      );
+      setKbFile(null);
+      loadAll();
+    } catch (err) {
+      setKbStatus(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setKbBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -172,6 +201,67 @@ export function ComplianceView() {
               </tbody>
             </table>
           </div>
+        )}
+      </div>
+
+      {/* RAG Knowledge Base & Government Circular Upload */}
+      <div className="gov-card rounded border border-[#E2E8F0] bg-white p-5 shadow-xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
+          <div className="flex items-center gap-2">
+            <BookOpen className="h-5 w-5 text-[#1B3A6B]" />
+            <h2 className="text-base font-bold text-[#0F172A]">
+              RAG Knowledge Base &amp; Government Circular Upload
+            </h2>
+          </div>
+          {kbInfo && (
+            <span className="rounded-full bg-[#E8EEF7] px-3 py-0.5 text-[11px] font-bold text-[#1B3A6B]">
+              {kbInfo.total_files} Indexed Files • {kbInfo.total_chunks} Semantic Chunks
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={handleUploadKb} className="grid grid-cols-1 gap-3 rounded border border-[#E2E8F0] bg-[#F8FAFC] p-4 md:grid-cols-12 md:items-end">
+          <div className="md:col-span-3">
+            <label htmlFor="kb-folder" className="mb-1 block text-xs font-bold text-[#1E293B]">
+              Target Folder
+            </label>
+            <select
+              id="kb-folder"
+              value={kbFolder}
+              onChange={(e) => setKbFolder(e.target.value as "knowledge_base" | "context")}
+              className="w-full rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F172A]"
+            >
+              <option value="knowledge_base">knowledge_base/ (Clinical &amp; WHO)</option>
+              <option value="context">context/ (ASR District &amp; SOPs)</option>
+            </select>
+          </div>
+          <div className="md:col-span-6">
+            <label htmlFor="kb-file" className="mb-1 block text-xs font-bold text-[#1E293B]">
+              Circular / Guideline (.pdf, .md, .txt, .csv)
+            </label>
+            <input
+              id="kb-file"
+              type="file"
+              accept=".pdf,.md,.txt,.csv"
+              onChange={(e) => setKbFile(e.target.files?.[0] ?? null)}
+              className="w-full rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs text-[#334155]"
+            />
+          </div>
+          <div className="md:col-span-3">
+            <button
+              type="submit"
+              disabled={!kbFile || kbBusy}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded bg-[#1B3A6B] px-3 py-2 text-xs font-bold text-white hover:bg-[#12284C] disabled:opacity-50"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {kbBusy ? "Indexing..." : "Upload & Index to RAG"}
+            </button>
+          </div>
+        </form>
+        {kbStatus && (
+          <p className="mt-2 rounded bg-[#ECFDF5] px-3 py-2 text-xs font-semibold text-[#15803D]">
+            {kbStatus}
+          </p>
         )}
       </div>
     </div>

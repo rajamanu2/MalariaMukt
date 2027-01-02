@@ -543,8 +543,44 @@ _HEALTH_DOMAIN_ANCHORS = (
     "nsaid", "aspirin", "ringer", "polyarthralgia", "jaundice", "seizure", "splenomegaly",
     "chlorination", "vector-borne", "vector borne", "waterborne",
     "జ్వరం", "మలేరియా", "డెంగ్యూ", "చికున్గున్యా", "విరేచనాలు", "ఒంట్లో", "బాగోలేదు", "నొప్పి", "మందు", "రిపోర్ట్", "దోమ", "ఆరోగ్యం", "రక్తం",
+    "చలి", "దోమతెర", "నీళ్ల", "గర్భిణి", "శుక్రవారం", "రక్త", "పరీక్ష", "వాంతులు", "డ్రై డే",
     "बुखार", "मलेरिया", "डेंगू", "चिकनगुनिया", "दस्त", "हैजा", "तबीयत", "दर्द", "दवा", "गोली", "रिपोर्ट", "मच्छर", "स्वास्थ्य", "खून",
+    "मच्छरदानी", "शुक्रवार", "गर्भवती", "जांच", "ड्राई डे",
 )
+
+_MULTILINGUAL_EXPANSIONS: dict[str, str] = {
+    "చలి జ్వరం": "malaria fever chills rdt blood test treatment",
+    "జ్వరం": "fever malaria dengue rdt test",
+    "దోమతెర": "llin mosquito net bed net prevention",
+    "నీళ్ల విరేచనాలు": "diarrhea add cholera ors zinc dehydration",
+    "విరేచనాలు": "diarrhea add ors zinc dehydration",
+    "డెంగ్యూ": "dengue ns1 paracetamol nsaid platelet",
+    "గర్భిణి": "pregnancy pregnant contraindicated primaquine chloroquine",
+    "శుక్రవారం": "friday dry day source reduction stagnant water",
+    "రక్త పరీక్ష": "rdt microscopy blood test slide",
+    "మలేరియా": "malaria vivax falciparum chloroquine primaquine act",
+    "మच्छरदानी": "llin mosquito net prevention",
+    "मच्छरदानी": "llin mosquito net prevention",
+    "शुक्रवार": "friday dry day source reduction stagnant water",
+    "बुखार": "malaria dengue fever rdt test",
+    "दस्त": "diarrhea add ors zinc dehydration",
+    "डेंगू": "dengue ns1 paracetamol platelet",
+    "गर्भवती": "pregnancy pregnant contraindicated primaquine chloroquine",
+    "मलेरिया": "malaria vivax falciparum chloroquine primaquine act",
+    "खून की जांच": "rdt microscopy blood test slide",
+}
+
+
+def expand_multilingual_query(query: str) -> str:
+    """Append canonical English clinical terms for Telugu/Hindi phrases to boost hybrid retrieval."""
+    if not query:
+        return ""
+    q_low = query.lower()
+    extras: list[str] = []
+    for phrase, eng in _MULTILINGUAL_EXPANSIONS.items():
+        if phrase in q_low:
+            extras.append(eng)
+    return f"{query} {' '.join(extras)}".strip() if extras else query
 
 _DOMAIN_ACRONYM_RE = re.compile(
     r"\b(?:1[\s\-–]+3[\s\-–]+7|137|sla|vc[1-6]|vc1[\s\-–]+vc6|m[1-4]|asr|anm|mphw|mts|mpheo|dvbd|dmo|dmho|racd|rrt|gis|iec|bcc|api|aber|spr|sfr|pf|pv|je|aes|add|ors|ns1|lf|mda|mmdp|ida|dec|ihr|icvp|uip|idsp|niced|auf|dss|gbs|rk39|lamb)\b",
@@ -1023,7 +1059,10 @@ def node_hybrid_embeddings(state: AgentState) -> AgentState:
     # For doc_analysis, enrich query with extracted species/biomarkers
     doc_analysis = state.get("doc_analysis")
     disease = (state.get("disease") or "").strip()
-    search_query = query
+    role = (state.get("role") or "").strip().lower()
+    search_query = expand_multilingual_query(query)
+    if role and role not in {"citizen", "public"}:
+        search_query = f"{search_query} {role.replace('_', ' ')}".strip()
     if disease and disease.lower() not in {"all", "all diseases"}:
         if disease.lower() not in search_query.lower():
             search_query = f"{disease} {search_query}".strip()

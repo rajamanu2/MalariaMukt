@@ -92,6 +92,69 @@ def load_corpus() -> tuple[list[RagChunk], list[dict[str, Any]]]:
     return all_chunks, source_files
 
 
+def invalidate_embedding_cache() -> None:
+    """Clear the cached embedding index so newly uploaded documents are indexed immediately."""
+    global _INDEX_CACHE
+    _INDEX_CACHE = None
+
+
+def _extract_upload_text(file_bytes: bytes, ext: str) -> str:
+    """Extract clean UTF-8 text from .md/.txt/.csv/.json or .pdf uploads."""
+    if ext == ".pdf":
+        try:
+            import io
+            from pypdf import PdfReader  # type: ignore
+
+            reader = PdfReader(io.BytesIO(file_bytes))
+            pages = [p.extract_text() or "" for p in reader.pages]
+            extracted = "\n\n".join(p.strip() for p in pages if p.strip())
+            if extracted:
+                return extracted
+        except Exception:
+            pass
+        # Fallback: extract printable text runs from uncompressed PDF streams
+        raw_str = file_bytes.decode("latin-1", errors="ignore")
+        runs = re.findall(r"[A-Za-z0-9][A-Za-z0-9 ,.;:()/%-]{12,}", raw_str)
+        return "\n".join(runs[:400])
+    return file_bytes.decode("utf-8", errors="ignore")
+
+
+def save_uploaded_knowledge(file_bytes: bytes, filename: str, folder: str = "knowledge_base") -> dict[str, Any]:
+    """Persist an uploaded circular/guideline into context/ or knowledge_base/ and refresh RAG index."""
+    target_folder = folder if folder in {"knowledge_base", "context"} else "knowledge_base"
+    root = _resolve_folder(target_folder)
+    if not root:
+        root = Path(__file__).resolve().parents[2] / target_folder
+        root.mkdir(parents=True, exist_ok=True)
+
+    ext = Path(filename).suffix.lower()
+    stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(filename).stem).strip("_").lower() or "circular"
+    out_name = f"custom_{stem}.md"
+    extracted = _extract_upload_text(file_bytes, ext).strip()
+    if not extracted:
+        raise ValueError("Uploaded file contained no readable text.")
+
+    md_content = (
+        f"# Uploaded Government Circular: {Path(filename).name}\n\n"
+        f"Source Folder: `{target_folder}`\n\n"
+        f"{extracted}\n"
+    )
+    out_path = root / out_name
+    out_path.write_text(md_content, encoding="utf-8")
+
+    invalidate_embedding_cache()
+    chunks = _split_markdown_chunks(target_folder, out_name, md_content)
+    inventory = list_knowledge_sources()
+    return {
+        "status": "indexed",
+        "folder": target_folder,
+        "file": out_name,
+        "chunks_added": len(chunks),
+        "total_files": inventory["total_files"],
+        "total_chunks": inventory["total_chunks"],
+    }
+
+
 def get_embedding_index() -> SovereignEmbeddingIndex:
     """Return cached SovereignEmbeddingIndex over context/knowledge_base/malaria_report_kb."""
     global _INDEX_CACHE

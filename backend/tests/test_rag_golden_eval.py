@@ -1,0 +1,84 @@
+"""Golden clinical, multilingual (Telugu/Hindi), and admin upload RAG evaluation suite."""
+
+from pathlib import Path
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.rag_engine import _resolve_folder, invalidate_embedding_cache
+
+
+def test_golden_clinical_dosing_2019_2025_and_asr_directory():
+    with TestClient(app) as client:
+        # 1. Pediatric <20 kg Artesunate dose
+        r1 = client.post(
+            "/api/chat",
+            json={"message": "What is the severe malaria IV Artesunate dose for children weighing under 20 kg?"},
+        )
+        assert r1.status_code == 200
+        b1 = r1.json()
+        assert b1["intent"] != "off_topic_redirect"
+        assert "3.0" in b1["answer"] or "2.4" in b1["answer"]
+        assert any("icmr_pediatric_pregnancy_weight_dosing.md" in s.get("file", "") for s in b1.get("sources", []))
+
+        # 2. 2019-2025 WHO HBHI exit
+        r2 = client.post(
+            "/api/chat",
+            json={"message": "When did India exit the WHO High Burden to High Impact HBHI malaria group?"},
+        )
+        assert r2.status_code == 200
+        b2 = r2.json()
+        assert b2["intent"] != "off_topic_redirect"
+        assert any("who_ncvbdc_india_2019_2025_elimination_update.md" in s.get("file", "") for s in b2.get("sources", []))
+
+        # 3. ASR PHC Directory
+        r3 = client.post(
+            "/api/chat",
+            json={"message": "Which Sub-Centres and referral hospitals serve Paderu and Chintapalli in ASR District?"},
+        )
+        assert r3.status_code == 200
+        b3 = r3.json()
+        assert b3["intent"] != "off_topic_redirect"
+        assert any("asr_phc_subcenter_directory.md" in s.get("file", "") for s in b3.get("sources", []))
+
+
+def test_multilingual_telugu_and_hindi_rag_queries():
+    with TestClient(app) as client:
+        te_fever = client.post("/api/chat", json={"message": "చలి జ్వరం ఉంటే ఏం చేయాలి?", "lang_code": "te"})
+        assert te_fever.status_code == 200
+        assert te_fever.json()["intent"] != "off_topic_redirect"
+        assert te_fever.json()["sources"]
+
+        te_ors = client.post("/api/chat", json={"message": "నీళ్ల విరేచనాలు ORS మోతాదు", "lang_code": "te"})
+        assert te_ors.status_code == 200
+        assert te_ors.json()["intent"] != "off_topic_redirect"
+
+        hi_net = client.post("/api/chat", json={"message": "मच्छरदानी और शुक्रवार ड्राई डे के बारे में बताएं", "lang_code": "hi"})
+        assert hi_net.status_code == 200
+        assert hi_net.json()["intent"] != "off_topic_redirect"
+
+
+def test_admin_circular_upload_and_immediate_retrieval():
+    kb_dir = _resolve_folder("knowledge_base") or Path(__file__).resolve().parents[2] / "knowledge_base"
+    uploaded_file = kb_dir / "custom_test_asr_circular.md"
+    try:
+        with TestClient(app) as client:
+            res = client.post(
+                "/api/chat/upload-knowledge",
+                data={"folder": "knowledge_base", "uploaded_by": "Dr. R. Subba Rao", "role": "dmho"},
+                files={"file": ("test_asr_circular.md", b"## Paderu Monsoon Camp\nSpecial 2027 Paderu tribal fever camp runs every Tuesday at Lothugedda SC.", "text/markdown")},
+            )
+            assert res.status_code == 201
+            up = res.json()
+            assert up["status"] == "indexed"
+            assert up["file"] == "custom_test_asr_circular.md"
+            assert up["chunks_added"] >= 1
+
+            q = client.post("/api/chat", json={"message": "When does the Paderu tribal fever camp at Lothugedda SC run?"})
+            assert q.status_code == 200
+            qb = q.json()
+            assert qb["intent"] != "off_topic_redirect"
+            assert any(s.get("file") == "custom_test_asr_circular.md" for s in qb.get("sources", []))
+    finally:
+        if uploaded_file.exists():
+            uploaded_file.unlink()
+        invalidate_embedding_cache()
