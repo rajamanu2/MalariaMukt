@@ -15,9 +15,11 @@ from sqlalchemy.orm import Session
 
 from app import neural_llm, rag_engine, rag_harness
 from app.bhashini_service import (
+    _trim_for_fast_tts,
     bhashini_asr,
     bhashini_tts,
     get_bhashini_status,
+    humanize_text_for_speech,
     synthesize_edge_tts_b64,
     synthesize_edge_tts_b64_async,
 )
@@ -176,13 +178,19 @@ async def _encode_tts_b64_and_mime_async(text: str, lang: str) -> tuple[str | No
     """Sub-second Indian TTS: Bhashini Dhruva -> Edge-TTS Indian Neural (primary) -> Local Piper WAV (offline)."""
     if not text:
         return None, "audio/wav"
-    b_wav = await asyncio.to_thread(bhashini_tts, text, lang)
+    clean = _trim_for_fast_tts(humanize_text_for_speech(text, lang), max_chars=420)
+    if not clean:
+        return None, "audio/wav"
+    has_indic = any(0x0900 <= ord(ch) <= 0x0D7F for ch in clean)
+    eff_lang = lang if (has_indic or lang == "en") else "en"
+
+    b_wav = await asyncio.to_thread(bhashini_tts, clean, eff_lang)
     if b_wav:
         return base64.b64encode(b_wav).decode("ascii"), "audio/wav"
-    edge_b64 = await synthesize_edge_tts_b64_async(text, lang=lang)
+    edge_b64 = await synthesize_edge_tts_b64_async(clean, lang=eff_lang)
     if edge_b64:
         return edge_b64, "audio/mpeg"
-    wav_bytes = await asyncio.to_thread(get_piper_tts().synthesize_wav_bytes, text, lang)
+    wav_bytes = await asyncio.to_thread(get_piper_tts().synthesize_wav_bytes, clean, eff_lang)
     if wav_bytes:
         return base64.b64encode(wav_bytes).decode("ascii"), "audio/wav"
     return None, "audio/wav"

@@ -419,7 +419,7 @@ export class SovereignVoiceEngine {
             window.setTimeout(() => {
               controller.abort();
               resolve(null);
-            }, 6500)
+            }, 10000)
           ),
         ]);
       } catch {
@@ -474,11 +474,58 @@ export class SovereignVoiceEngine {
     }
 
     this.stopRecognitionInternal();
+    this.stopMediaRecorderInternal(true);
     this.stopVadMonitor();
     this.revokeAudioInternal();
     this.bargeInTriggered = false;
 
-    // 1. Primary path: Unlocked Web Audio API AudioContext (immune to <audio> autoplay blocks)
+    // 1. Primary path: Fresh HTMLAudioElement (routes cleanly to OS/mobile media speaker)
+    if (typeof Audio !== "undefined") {
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.volume = 1.0;
+      audio.preload = "auto";
+      this.audioObjectUrl = url;
+      this.audioEl = audio;
+
+      audio.onplay = () => {
+        if (sessionId !== undefined && sessionId !== this.speakSessionId) {
+          audio.pause();
+          return;
+        }
+        this.setState("SPEAKING", cb);
+        if (enableVadBargeIn) {
+          void this.startVadMonitor(langCode, cb);
+        }
+      };
+
+      audio.onended = () => {
+        this.stopVadMonitor();
+        this.revokeAudioInternal();
+        if (!this.bargeInTriggered && this.state === "SPEAKING") {
+          this.setState("IDLE", cb);
+        }
+      };
+
+      audio.onerror = () => {
+        this.stopVadMonitor();
+        this.revokeAudioInternal();
+        if (!this.bargeInTriggered) {
+          this.setState("IDLE", cb);
+        }
+      };
+
+      try {
+        this.setState("SPEAKING", cb);
+        await audio.play();
+        return true;
+      } catch {
+        this.stopVadMonitor();
+        this.revokeAudioInternal();
+      }
+    }
+
+    // 2. Fallback path: Unlocked Web Audio API AudioContext (if <audio>.play() hit NotAllowedError)
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -523,51 +570,7 @@ export class SovereignVoiceEngine {
       }
     }
 
-    // 2. Fallback path: Fresh HTMLAudioElement (never reuse cleared element)
-    if (typeof Audio === "undefined") {
-      return false;
-    }
-    const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
-    this.audioObjectUrl = url;
-    this.audioEl = audio;
-
-    audio.onplay = () => {
-      if (sessionId !== undefined && sessionId !== this.speakSessionId) {
-        audio.pause();
-        return;
-      }
-      this.setState("SPEAKING", cb);
-      if (enableVadBargeIn) {
-        void this.startVadMonitor(langCode, cb);
-      }
-    };
-
-    audio.onended = () => {
-      this.stopVadMonitor();
-      this.revokeAudioInternal();
-      if (!this.bargeInTriggered && this.state === "SPEAKING") {
-        this.setState("IDLE", cb);
-      }
-    };
-
-    audio.onerror = () => {
-      this.stopVadMonitor();
-      this.revokeAudioInternal();
-      if (!this.bargeInTriggered) {
-        this.setState("IDLE", cb);
-      }
-    };
-
-    try {
-      this.setState("SPEAKING", cb);
-      await audio.play();
-      return true;
-    } catch {
-      this.stopVadMonitor();
-      this.revokeAudioInternal();
-      return false;
-    }
+    return false;
   }
 
   speak(

@@ -32,6 +32,8 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  spoken_text?: string;
+  lang_code?: string;
   sources?: ChatSource[];
   live_stats?: ChatLiveStats;
   risk_metrics?: RiskMetrics;
@@ -296,7 +298,10 @@ function RiskMetricsBar({ metrics }: { metrics: RiskMetrics }) {
     metrics.species_status !== "Not Applicable" &&
     metrics.species_status !== "Unknown";
 
-  if (!showSpecies && metrics.biomarkers.length === 0 && metrics.red_flags.length === 0 && risk === "low") {
+  const biomarkers = Array.isArray(metrics.biomarkers) ? metrics.biomarkers : [];
+  const redFlags = Array.isArray(metrics.red_flags) ? metrics.red_flags : [];
+
+  if (!showSpecies && biomarkers.length === 0 && redFlags.length === 0 && risk === "low") {
     return null;
   }
 
@@ -320,9 +325,9 @@ function RiskMetricsBar({ metrics }: { metrics: RiskMetrics }) {
         )}
       </div>
 
-      {metrics.biomarkers.length > 0 && (
+      {biomarkers.length > 0 && (
         <div className="flex flex-wrap gap-1">
-          {metrics.biomarkers.map((b, i) => (
+          {biomarkers.map((b, i) => (
             <span
               key={i}
               className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[10px] font-semibold text-[#1E293B]"
@@ -333,10 +338,10 @@ function RiskMetricsBar({ metrics }: { metrics: RiskMetrics }) {
         </div>
       )}
 
-      {metrics.red_flags.length > 0 && (
+      {redFlags.length > 0 && (
         <div className="flex items-start gap-1 rounded border-l-2 border-[#C62828] bg-[#FEF2F2] px-2 py-1 text-[10px] text-[#7F1D1D]">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-[#C62828]" />
-          <span>{metrics.red_flags.join(" • ")}</span>
+          <span>{redFlags.join(" • ")}</span>
         </div>
       )}
     </div>
@@ -345,6 +350,7 @@ function RiskMetricsBar({ metrics }: { metrics: RiskMetrics }) {
 
 function PrescriptionCard({ rx }: { rx: PrescriptionGuidance }) {
   if (!rx.applicable) return null;
+  const safetyChecks = Array.isArray(rx.safety_checks) ? rx.safety_checks : [];
   return (
     <div className="mt-1.5 w-full max-w-[92%] rounded-lg border-2 border-[#138808] bg-[#F0FDF4] p-2.5 text-[11px] text-[#14532D] shadow-sm">
       <div className="flex items-center gap-1.5 font-extrabold text-[#138808]">
@@ -353,9 +359,9 @@ function PrescriptionCard({ rx }: { rx: PrescriptionGuidance }) {
       </div>
       <div className="mt-1 font-bold text-[#0F172A]">{rx.regimen}</div>
       {rx.dosage_summary && <p className="mt-0.5 text-[10px] text-[#1E293B]">{rx.dosage_summary}</p>}
-      {rx.safety_checks.length > 0 && (
+      {safetyChecks.length > 0 && (
         <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[10px]">
-          {rx.safety_checks.map((sc, i) => (
+          {safetyChecks.map((sc, i) => (
             <li key={i}>{sc}</li>
           ))}
         </ul>
@@ -431,6 +437,8 @@ export function RagChatbot({
         id: `va-${externalTurn.id}`,
         role: "assistant" as const,
         text: cleanReply,
+        spoken_text: sanitizeDisplayText(externalTurn.response.spoken_text || cleanReply),
+        lang_code: externalTurn.response.lang_code || langCode,
         sources: externalTurn.response.sources,
         live_stats: externalTurn.response.live_stats,
         risk_metrics: externalTurn.response.risk_metrics,
@@ -486,6 +494,8 @@ export function RagChatbot({
         id: `a-${Date.now()}`,
         role: "assistant",
         text: cleanText,
+        spoken_text: cleanUserText(spokenClean),
+        lang_code: res.lang_code || langCode,
         sources: res.sources,
         live_stats: res.live_stats,
         risk_metrics: res.risk_metrics,
@@ -811,11 +821,13 @@ export function RagChatbot({
                               sharedVoiceEngine.stopAll({ onStateChange: setVoiceState });
                               return;
                             }
-                            const spoken = sanitizeDisplayText(m.text);
+                            const spoken = (m.spoken_text || sanitizeDisplayText(m.text)).slice(0, 420);
+                            const hasIndic = /[\u0900-\u0D7F]/.test(spoken);
+                            const ttsLang = hasIndic ? (m.lang_code || langCode) : "en";
                             if (spoken) {
                               void sharedVoiceEngine.speakFromAudio({
                                 text: spoken,
-                                langCode,
+                                langCode: ttsLang,
                                 cb: buildVoiceCallbacks(),
                                 fetchTtsBlob: (t, l, s) => api.voiceTts(t, l, s),
                                 enableVadBargeIn: false,

@@ -353,9 +353,9 @@ export function App() {
     }
   };
 
-  useEffect(() => {
-    if (!orbOpen || orbReply) return;
-    let cancelled = false;
+  const handleHearBriefing = () => {
+    sharedVoiceEngine.unlockAudio();
+    setOrbError("");
     void api
       .fetchVoiceGreeting({
         abha_id: session?.role === "citizen" ? session.identifier : undefined,
@@ -370,9 +370,9 @@ export function App() {
         role_title: session?.role_title,
       })
       .then((g) => {
-        if (cancelled || !g.greeting) return;
+        if (!g.greeting) return;
         setOrbReply(g.greeting);
-        void orbEngineRef.current?.speakFromAudio({
+        void orbEngineRef.current.speakFromAudio({
           ttsAudioB64: g.tts_audio_b64 ?? null,
           ttsMime: g.tts_mime ?? "audio/wav",
           text: g.spoken_text || g.greeting,
@@ -382,11 +382,8 @@ export function App() {
           enableVadBargeIn: false,
         });
       })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [orbOpen, langCode, session]);
+      .catch(() => setOrbError("Could not load briefing."));
+  };
 
   const orbCallbacks = () => ({
     onStateChange: setOrbVoiceState,
@@ -1339,6 +1336,13 @@ export function App() {
             {orbError && <div className="mt-1 font-semibold text-[#B91C1C]">{orbError}</div>}
 
             <div className="mt-2 flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={handleHearBriefing}
+                className="rounded-full border border-[#138808]/40 bg-[#F0FDF4] px-2 py-0.5 text-[10px] font-bold text-[#138808] hover:bg-[#DCFCE7]"
+              >
+                Hear Briefing
+              </button>
               {[
                 "Health Vault",
                 "Report danger",
