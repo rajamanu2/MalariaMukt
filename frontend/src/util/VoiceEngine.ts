@@ -93,11 +93,48 @@ export class SovereignVoiceEngine {
   private recordAutoStopTimer: number | null = null;
   private cancelRecordOnStop = false;
   private audioEl: HTMLAudioElement | null = null;
+  private persistentAudioEl: HTMLAudioElement | null = null;
+  private audioUnlocked = false;
   private audioObjectUrl: string | null = null;
   private audioCtx: AudioContext | null = null;
   private micStream: MediaStream | null = null;
   private vadRafId: number | null = null;
   private bargeInTriggered = false;
+  private speakSessionId = 0;
+  private ttsAbortController: AbortController | null = null;
+
+  /**
+   * Synchronously unlock browser HTMLAudioElement & speechSynthesis inside a user gesture.
+   * Prevents Chrome/Android autoplay blocks when async /api/voice/tts audio arrives later.
+   */
+  unlockAudio(): void {
+    if (typeof window === "undefined") return;
+    try {
+      if (!this.persistentAudioEl && typeof Audio !== "undefined") {
+        this.persistentAudioEl = new Audio();
+        this.persistentAudioEl.preload = "auto";
+      }
+      if (this.persistentAudioEl && !this.audioUnlocked) {
+        this.persistentAudioEl.src =
+          "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+        const p = this.persistentAudioEl.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            this.persistentAudioEl?.pause();
+            if (this.persistentAudioEl) this.persistentAudioEl.currentTime = 0;
+            this.audioUnlocked = true;
+          }).catch(() => {
+            // ignore if browser still requires another gesture
+          });
+        }
+      }
+      if (this.isSynthesisSupported) {
+        window.speechSynthesis.resume();
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   get isRecognitionSupported(): boolean {
     if (typeof window === "undefined") return false;
@@ -131,6 +168,7 @@ export class SovereignVoiceEngine {
    * Cancel active speech in <20ms and immediately start listening.
    */
   bargeIn(langCode: string, cb?: VoiceCallbacks): void {
+    this.unlockAudio();
     this.stopSpeakingInternal();
     cb?.onBargeIn?.();
     this.startListening(langCode, cb);
@@ -331,10 +369,12 @@ export class SovereignVoiceEngine {
     text?: string;
     langCode: string;
     cb?: VoiceCallbacks;
-    fetchTtsBlob?: (text: string, lang: string) => Promise<Blob | null>;
+    fetchTtsBlob?: (text: string, lang: string, signal?: AbortSignal) => Promise<Blob | null>;
     enableVadBargeIn?: boolean;
   }): Promise<void> {
     const clean = (opts.text || "").trim();
+    this.stopSpeakingInternal();
+    const mySession = this.speakSessionId;
     let blob: Blob | null = null;
 
     if (opts.ttsAudioB64) {
@@ -351,14 +391,29 @@ export class SovereignVoiceEngine {
     }
 
     if (!blob && clean && opts.fetchTtsBlob) {
+      const controller = new AbortController();
+      this.ttsAbortController = controller;
       try {
         blob = await Promise.race<Blob | null>([
-          opts.fetchTtsBlob(clean, opts.langCode),
-          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2200)),
+          opts.fetchTtsBlob(clean, opts.langCode, controller.signal),
+          new Promise<null>((resolve) =>
+            window.setTimeout(() => {
+              controller.abort();
+              resolve(null);
+            }, 2200)
+          ),
         ]);
       } catch {
         blob = null;
+      } finally {
+        if (this.ttsAbortController === controller) {
+          this.ttsAbortController = null;
+        }
       }
+    }
+
+    if (mySession !== this.speakSessionId) {
+      return;
     }
 
     if (blob && blob.size > 0) {
@@ -366,9 +421,14 @@ export class SovereignVoiceEngine {
         blob,
         opts.langCode,
         opts.cb,
-        opts.enableVadBargeIn
+        opts.enableVadBargeIn,
+        mySession
       );
-      if (played) return;
+      if (played || mySession !== this.speakSessionId) return;
+    }
+
+    if (mySession !== this.speakSessionId) {
+      return;
     }
 
     if (clean) {
@@ -384,22 +444,34 @@ export class SovereignVoiceEngine {
     blob: Blob,
     langCode: string,
     cb?: VoiceCallbacks,
-    enableVadBargeIn?: boolean
+    enableVadBargeIn?: boolean,
+    sessionId?: number
   ): Promise<boolean> {
     if (typeof window === "undefined" || typeof Audio === "undefined") {
       return false;
     }
+    if (sessionId !== undefined && sessionId !== this.speakSessionId) {
+      return false;
+    }
 
     this.stopRecognitionInternal();
-    this.stopSpeakingInternal();
+    this.stopVadMonitor();
+    this.revokeAudioInternal();
     this.bargeInTriggered = false;
 
     const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
+    const audio = this.persistentAudioEl || new Audio();
+    this.persistentAudioEl = audio;
+    audio.src = url;
+    audio.currentTime = 0;
     this.audioObjectUrl = url;
     this.audioEl = audio;
 
     audio.onplay = () => {
+      if (sessionId !== undefined && sessionId !== this.speakSessionId) {
+        audio.pause();
+        return;
+      }
       this.setState("SPEAKING", cb);
       if (enableVadBargeIn) {
         void this.startVadMonitor(langCode, cb);
@@ -447,46 +519,82 @@ export class SovereignVoiceEngine {
 
     this.stopRecognitionInternal();
     this.stopSpeakingInternal();
+    const mySession = this.speakSessionId;
     this.bargeInTriggered = false;
 
     const synth = window.speechSynthesis;
-    const utterance = new SpeechSynthesisUtterance(clean);
-    const bcp47 = toBcp47Locale(langCode);
-    utterance.lang = bcp47;
-    utterance.rate = 1.0;
+    synth.cancel();
+    synth.resume();
 
+    const bcp47 = toBcp47Locale(langCode);
     const voices = synth.getVoices();
     const shortLang = bcp47.split("-")[0];
     const matched =
       voices.find((v) => v.lang.toLowerCase() === bcp47.toLowerCase()) ||
       voices.find((v) => v.lang.toLowerCase().startsWith(shortLang));
-    if (matched) {
-      utterance.voice = matched;
+
+    // Split >240-char responses at sentence boundaries to avoid Chrome 15s speechSynthesis stall
+    const chunks: string[] = [];
+    if (clean.length <= 240) {
+      chunks.push(clean);
+    } else {
+      const sentences = clean.match(/[^.!?।]+[.!?।]*/g) || [clean];
+      let buf = "";
+      for (const s of sentences) {
+        const part = s.trim();
+        if (!part) continue;
+        if (buf && (buf.length + part.length + 1) > 240) {
+          chunks.push(buf);
+          buf = part;
+        } else {
+          buf = buf ? `${buf} ${part}` : part;
+        }
+      }
+      if (buf) chunks.push(buf);
     }
 
-    utterance.onstart = () => {
-      this.setState("SPEAKING", cb);
-      if (opts?.enableVadBargeIn) {
-        void this.startVadMonitor(langCode, cb);
-      }
-    };
-
-    utterance.onend = () => {
-      this.stopVadMonitor();
-      if (!this.bargeInTriggered && this.state === "SPEAKING") {
-        this.setState("IDLE", cb);
-      }
-    };
-
-    utterance.onerror = () => {
-      this.stopVadMonitor();
-      if (!this.bargeInTriggered) {
-        this.setState("IDLE", cb);
-      }
-    };
+    if (chunks.length === 0) {
+      this.setState("IDLE", cb);
+      return;
+    }
 
     this.setState("SPEAKING", cb);
-    synth.speak(utterance);
+    chunks.forEach((chunk, idx) => {
+      const utterance = new SpeechSynthesisUtterance(chunk);
+      utterance.lang = bcp47;
+      utterance.rate = 1.02;
+      if (matched) utterance.voice = matched;
+
+      if (idx === 0) {
+        utterance.onstart = () => {
+          if (mySession !== this.speakSessionId) {
+            synth.cancel();
+            return;
+          }
+          this.setState("SPEAKING", cb);
+          if (opts?.enableVadBargeIn) {
+            void this.startVadMonitor(langCode, cb);
+          }
+        };
+      }
+      if (idx === chunks.length - 1) {
+        utterance.onend = () => {
+          if (mySession !== this.speakSessionId) return;
+          this.stopVadMonitor();
+          if (!this.bargeInTriggered && this.state === "SPEAKING") {
+            this.setState("IDLE", cb);
+          }
+        };
+      }
+      utterance.onerror = () => {
+        if (mySession !== this.speakSessionId) return;
+        this.stopVadMonitor();
+        if (!this.bargeInTriggered) {
+          this.setState("IDLE", cb);
+        }
+      };
+      synth.speak(utterance);
+    });
   }
 
   stopAll(cb?: VoiceCallbacks): void {
@@ -548,6 +656,15 @@ export class SovereignVoiceEngine {
   }
 
   private stopSpeakingInternal(): void {
+    this.speakSessionId += 1;
+    if (this.ttsAbortController) {
+      try {
+        this.ttsAbortController.abort();
+      } catch {
+        // ignore
+      }
+      this.ttsAbortController = null;
+    }
     this.stopVadMonitor();
     this.revokeAudioInternal();
     if (this.isSynthesisSupported) {
@@ -558,7 +675,13 @@ export class SovereignVoiceEngine {
   private async startVadMonitor(langCode: string, cb?: VoiceCallbacks): Promise<void> {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       if (this.state !== "SPEAKING") {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -573,18 +696,21 @@ export class SovereignVoiceEngine {
       analyser.fftSize = 512;
       src.connect(analyser);
 
-      const data = new Uint8Array(analyser.frequencyBinCount);
+      const timeData = new Uint8Array(analyser.fftSize);
       let hotFrames = 0;
 
       const check = () => {
         if (this.state !== "SPEAKING") return;
-        analyser.getByteFrequencyData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i];
-        const avg = sum / data.length;
-        if (avg > 42) {
+        analyser.getByteTimeDomainData(timeData);
+        let sumSq = 0;
+        for (let i = 0; i < timeData.length; i++) {
+          const v = (timeData[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / timeData.length);
+        if (rms > 0.045) {
           hotFrames += 1;
-          if (hotFrames >= 5) {
+          if (hotFrames >= 4) {
             this.bargeInTriggered = true;
             this.bargeIn(langCode, cb);
             return;
@@ -600,7 +726,7 @@ export class SovereignVoiceEngine {
         if (this.state === "SPEAKING") {
           this.vadRafId = requestAnimationFrame(check);
         }
-      }, 450);
+      }, 350);
     } catch {
       // Mic permission unavailable for hands-free VAD; manual Stop & Speak button still works
     }
@@ -732,3 +858,6 @@ export class LiveGeminiVoiceSession {
     }
   }
 }
+
+/** Shared singleton so Voice Orb & Live Chat share one audio/VAD/barge-in pipeline. */
+export const sharedVoiceEngine = new SovereignVoiceEngine();

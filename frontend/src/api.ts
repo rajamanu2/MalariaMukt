@@ -33,6 +33,24 @@ export interface MalariaCase {
   ihip_sync_status: string;
   clinical_state: string;
   reported_by: string;
+  reported_by_role?: string;
+  reported_by_level?: number;
+  phone_number?: string;
+  guardian_name?: string;
+  habitation?: string;
+  household_uid?: string;
+  sub_center?: string;
+  phc_name?: string;
+  fever_onset_date?: string;
+  symptoms_json?: string;
+  vitals_json?: string;
+  allergies_json?: string;
+  g6pd_status?: "Untested" | "Normal" | "Deficient" | string;
+  lactating_infant_lt6m?: boolean;
+  comorbidities_json?: string;
+  danger_signs_json?: string;
+  rdt_lot_no?: string;
+  slide_uid?: string;
   created_at: string;
 }
 
@@ -88,6 +106,11 @@ export interface CDSSRecommendation {
   primaquine_block_reason: string;
   pq_total_days: number;
   is_emergency_referral: boolean;
+  diagnosis_icd10?: string;
+  safety_warnings?: string[];
+  line_items?: Record<string, unknown>[];
+  clinical_advice?: string;
+  followup_instructions?: string;
 }
 
 export interface RoleInfo {
@@ -107,6 +130,8 @@ export interface RoleInfo {
 
 export interface AuthSession {
   token: string;
+  access_token?: string;
+  token_type?: string;
   role: string;
   level: number;
   level_label?: string;
@@ -165,6 +190,8 @@ export interface PatientReport {
   uploader_role: string;
   ai_risk_level: string;
   ai_summary: string;
+  ai_analysis_json?: string;
+  sha256_hash?: string;
   created_at: string;
 }
 
@@ -287,6 +314,29 @@ export interface PatientDossier {
   schedules: ScheduledVisit[];
   response_137: CaseResponse137;
 }
+
+let _authToken: string | null =
+  typeof window !== "undefined" ? sessionStorage.getItem("mm_auth_token") : null;
+
+export function setAuthToken(token: string | null) {
+  _authToken = token;
+  if (typeof window !== "undefined") {
+    if (token) sessionStorage.setItem("mm_auth_token", token);
+    else sessionStorage.removeItem("mm_auth_token");
+  }
+}
+
+export function getAuthToken(): string | null {
+  return _authToken;
+}
+
+const fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const headers = new Headers(init?.headers);
+  if (_authToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${_authToken}`);
+  }
+  return globalThis.fetch(input, { ...init, headers });
+};
 
 const json = async <T>(res: Response): Promise<T> => {
   if (!res.ok) {
@@ -643,7 +693,7 @@ export interface MonthlyReviewAgendaItem {
   title: string;
   status: string;
   metric_summary: string;
-  details: string;
+  details: string | Record<string, unknown>;
   action_required: string;
 }
 
@@ -1112,8 +1162,9 @@ export interface TrainingCompleteCreate {
 // 9. Offline Batch Sync
 export interface SyncBatchItem {
   client_uuid: string;
-  entity_type: "case" | "inspection" | "household" | "escalation";
+  entity_type: "case" | "inspection" | "household" | "escalation" | "followup" | "vector_control";
   payload: Record<string, unknown>;
+  captured_at?: string | null;
 }
 
 export interface SyncBatchRequest {
@@ -1386,13 +1437,16 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ quantity_available, irs_coverage_pct }),
     }).then((r) => json<StockItem>(r)),
-  listRoles: () => fetch("/api/auth/roles").then((r) => json<{ roles: RoleInfo[] }>(r)),
+  listRoles: () =>
+    fetch("/api/auth/roles").then((r) =>
+      json<{ roles: RoleInfo[]; environment?: string; allow_sandbox_otp?: boolean }>(r)
+    ),
   sendOtp: (role: string, identifier: string) =>
     fetch("/api/auth/send-otp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ role, identifier }),
-    }).then((r) => json<{ status: string; message: string; sandbox_otp: string }>(r)),
+    }).then((r) => json<{ status: string; message: string; sandbox_otp?: string }>(r)),
   login: (body: {
     role: string;
     identifier: string;
@@ -1405,7 +1459,12 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }).then((r) => json<AuthSession>(r)),
+    })
+      .then((r) => json<AuthSession>(r))
+      .then((session) => {
+        setAuthToken(session.access_token || session.token || null);
+        return session;
+      }),
   listDiseases: () =>
     fetch("/api/diseases").then((r) => json<DiseaseCatalogResponse>(r)),
   listChatSources: () => fetch("/api/chat/sources").then((r) => json<ChatSourcesInventory>(r)),
@@ -1442,6 +1501,7 @@ export const api = {
           abha_id?: string;
           patient_name?: string;
           doc_id?: number;
+          doc_source?: "vault" | "case_report" | string;
           lang_code?: string;
           role?: string;
           current_screen?: string;
@@ -1459,6 +1519,7 @@ export const api = {
             ...(opts?.abha_id ? { abha_id: opts.abha_id } : {}),
             ...(opts?.patient_name ? { patient_name: opts.patient_name } : {}),
             ...(opts?.doc_id !== undefined ? { doc_id: opts.doc_id } : {}),
+            ...(opts?.doc_source ? { doc_source: opts.doc_source } : {}),
             ...(opts?.lang_code ? { lang_code: opts.lang_code } : {}),
             ...(opts?.role ? { role: opts.role } : {}),
             ...(opts?.current_screen ? { current_screen: opts.current_screen } : {}),
@@ -1470,8 +1531,18 @@ export const api = {
       body: JSON.stringify(payload),
     }).then((r) => json<ChatResponse>(r));
   },
-  getVaultAnalysis: (docId: number) =>
-    fetch(`/api/vault/documents/${docId}/analysis`).then((r) => json<VaultAnalysisDetail>(r)),
+  getVaultAnalysis: (docId: number, langCode?: string) =>
+    fetch(
+      `/api/vault/documents/${docId}/analysis${langCode ? `?lang_code=${encodeURIComponent(langCode)}` : ""}`
+    ).then((r) => json<VaultAnalysisDetail>(r)),
+  getCaseReportAnalysis: (caseId: number, reportId: number, langCode?: string) =>
+    fetch(
+      `/api/cases/${caseId}/reports/${reportId}/analysis${langCode ? `?lang_code=${encodeURIComponent(langCode)}` : ""}`
+    ).then((r) => json<VaultAnalysisDetail>(r)),
+  vaultFileUrl: (docId: number, download = false) =>
+    `/api/vault/documents/${docId}/file?download=${download ? "1" : "0"}`,
+  caseReportFileUrl: (caseId: number, reportId: number, download = false) =>
+    `/api/cases/${caseId}/reports/${reportId}/file?download=${download ? "1" : "0"}`,
   getVoiceConfig: () => fetch("/api/voice/config").then((r) => json<VoiceConfig>(r)),
   sendVoiceCommand: (payload: VoiceCommandPayload) =>
     fetch("/api/voice/command", {
@@ -1604,7 +1675,7 @@ export const api = {
       transcript: data.transcript ?? "",
     };
   },
-  voiceTts: async (text: string, lang = "en"): Promise<Blob | null> => {
+  voiceTts: async (text: string, lang = "en", signal?: AbortSignal): Promise<Blob | null> => {
     const clean = text.trim();
     if (!clean) return null;
     try {
@@ -1612,6 +1683,7 @@ export const api = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: clean, lang_code: lang }),
+        signal,
       });
       if (!res.ok) return null;
       const blob = await res.blob();
@@ -2026,6 +2098,92 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }).then((r) => json<SyncBatchResponse>(r)),
+
+  // 10. Master Geography & Facility Hierarchy (12 Phase-1 / 22 ASR Mandals)
+  getMasterHierarchy: (district = "Alluri Sitharama Raju", phase1Only = false) => {
+    const qs = new URLSearchParams({ district });
+    if (phase1Only) qs.set("phase1_only", "true");
+    return fetch(`/api/master/hierarchy?${qs.toString()}`).then((r) => json<MasterHierarchy>(r));
+  },
+  importMasterCsv: (params: {
+    dataset_type: "mandals" | "facilities" | "habitations" | "staff" | "stock";
+    dry_run?: boolean;
+    file?: File;
+    csv_text?: string;
+  }) => {
+    const fd = new FormData();
+    fd.append("dataset_type", params.dataset_type);
+    fd.append("dry_run", String(params.dry_run ?? true));
+    if (params.file) fd.append("file", params.file);
+    if (params.csv_text) fd.append("csv_text", params.csv_text);
+    return fetch("/api/master/import-csv", { method: "POST", body: fd }).then((r) =>
+      json<MasterCsvImportResult>(r)
+    );
+  },
+
+  // 11. L1-L9 Clinical Notes & Pinned Notices
+  listCaseNotes: (caseId: number) =>
+    fetch(`/api/cases/${caseId}/notes`).then((r) => json<PatientClinicalNote[]>(r)),
+  createCaseNote: (caseId: number, body: PatientClinicalNoteCreate) =>
+    fetch(`/api/cases/${caseId}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<PatientClinicalNote>(r)),
+  ackCaseNote: (caseId: number, noteId: number, acknowledged_by = "") =>
+    fetch(`/api/cases/${caseId}/notes/${noteId}/ack`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ acknowledged_by }),
+    }).then((r) => json<PatientClinicalNote>(r)),
+
+  // 12. Digital e-Prescription Engine & PDF
+  previewPrescription: (caseId: number, body: PrescriptionPreviewRequest = {}) =>
+    fetch(`/api/cases/${caseId}/prescriptions/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<PrescriptionPreview>(r)),
+  createPrescription: (caseId: number, body: PrescriptionCreate) =>
+    fetch(`/api/cases/${caseId}/prescriptions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<Prescription>(r)),
+  signPrescription: (rxId: number, body: PrescriptionSignRequest) =>
+    fetch(`/api/prescriptions/${rxId}/sign`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<Prescription>(r)),
+  dispensePrescription: (rxId: number, body: PrescriptionDispenseRequest) =>
+    fetch(`/api/prescriptions/${rxId}/dispense`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<Prescription>(r)),
+  listPrescriptions: (caseId: number) =>
+    fetch(`/api/cases/${caseId}/prescriptions`).then((r) => json<Prescription[]>(r)),
+  prescriptionPdfUrl: (caseId: number, opts?: { download?: boolean; rxId?: number }) => {
+    const base = opts?.rxId
+      ? `/api/prescriptions/${opts.rxId}/pdf`
+      : `/api/cases/${caseId}/prescription.pdf`;
+    return `${base}?download=${opts?.download ? "1" : "0"}`;
+  },
+  verifyPrescription: (rxUid: string) =>
+    fetch(`/api/prescriptions/verify/${encodeURIComponent(rxUid)}`).then((r) =>
+      json<Record<string, unknown>>(r)
+    ),
+
+  // 13. Cross-Tier Record Routing ("Send to Related Records")
+  routeCaseRecords: (caseId: number, body: RecordRoutingRequest) =>
+    fetch(`/api/cases/${caseId}/route`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<RecordRouting[]>(r)),
+  listCaseRoutings: (caseId: number) =>
+    fetch(`/api/cases/${caseId}/routings`).then((r) => json<RecordRouting[]>(r)),
 };
 
 export interface ChatSource {
@@ -2083,6 +2241,25 @@ export interface VaultAnalysisDetail {
   file_name: string;
   is_valid_report: boolean;
   summary: string;
+  engine_mode?: string;
+  confidence_pct?: number;
+  document_category?: string;
+  extracted_text_preview?: string;
+  structured_biomarkers?: {
+    name: string;
+    value: string;
+    unit?: string;
+    reference_range?: string;
+    status?: string;
+  }[];
+  explanations?: {
+    en?: string;
+    te?: string;
+    hi?: string;
+    [lang: string]: string | undefined;
+  };
+  qc_warning?: string;
+  duplicate_warning?: string;
   risk_metrics: RiskMetrics;
   prescription: PrescriptionGuidance;
   what_should_be_done: string[];
@@ -2148,4 +2325,280 @@ export interface ChatSourcesInventory {
   total_chunks: number;
   folders: string[];
   files: { folder: string; file: string; bytes: number; chunks: number }[];
+}
+
+// --- Master Geography & Facilities ---
+export interface MasterHabitation {
+  id: number;
+  lgd_village_code: string;
+  village_name: string;
+  habitation_name: string;
+  sub_center_id: number | null;
+  sub_center_name: string;
+  mandal_name: string;
+  district_name: string;
+  population: number;
+  target_households: number;
+  forest_fringe_flag: boolean;
+  lat: number;
+  lng: number;
+}
+
+export interface MasterFacility {
+  id: number;
+  hfr_id: string;
+  name: string;
+  facility_type: string;
+  mandal_id: number | null;
+  mandal_name: string;
+  district_name: string;
+  parent_phc_id: number | null;
+  parent_phc_name: string;
+  lat: number;
+  lng: number;
+  is_active: boolean;
+}
+
+export interface MasterMandal {
+  id: number;
+  lgd_state_code: string;
+  state_name: string;
+  lgd_district_code: string;
+  district_name: string;
+  lgd_mandal_code: string;
+  name: string;
+  is_pilot_phase1: boolean;
+  latitude: number;
+  longitude: number;
+  phcs: MasterFacility[];
+  sub_centers: MasterFacility[];
+  habitations: MasterHabitation[];
+}
+
+export interface MasterHierarchy {
+  district: string;
+  state: string;
+  lgd_district_code: string;
+  total_mandals: number;
+  phase1_mandals_count: number;
+  total_phcs: number;
+  total_sub_centers: number;
+  total_habitations: number;
+  mandals: MasterMandal[];
+  phase1_blocks: string[];
+  all_blocks: string[];
+  sub_centers_by_block: Record<string, string[]>;
+  phcs_by_block: Record<string, string[]>;
+}
+
+export interface MasterCsvImportResult {
+  status: string;
+  dataset_type: string;
+  dry_run: boolean;
+  total_rows: number;
+  valid_rows: number;
+  error_rows: number;
+  inserted_count: number;
+  updated_count: number;
+  errors: { row: number; error: string }[];
+}
+
+// --- L1-L9 Clinical Notes & Pinned Notices ---
+export type ClinicalNoteType =
+  | "SOAP"
+  | "Vitals"
+  | "LabVerification"
+  | "SupervisoryNotice"
+  | "MOOrder"
+  | "Referral"
+  | "AuditDirective"
+  | "FieldScreening"
+  | "DOTFollowUp";
+
+export interface PatientClinicalNoteCreate {
+  note_type?: ClinicalNoteType;
+  subjective?: string;
+  objective?: string;
+  assessment?: string;
+  plan?: string;
+  free_text?: string;
+  vitals_snapshot_json?: string;
+  priority?: "Normal" | "High" | "Critical";
+  pinned_notice?: boolean;
+  author_name?: string;
+  author_role?: string;
+  author_level?: number;
+  author_hpr_id?: string;
+  target_role?: string;
+}
+
+export interface PatientClinicalNote {
+  id: number;
+  note_uid: string;
+  case_id: number;
+  note_type: ClinicalNoteType | string;
+  subjective: string;
+  objective: string;
+  assessment: string;
+  plan: string;
+  free_text: string;
+  vitals_snapshot_json: string;
+  priority: "Normal" | "High" | "Critical" | string;
+  pinned_notice: boolean;
+  author_name: string;
+  author_role: string;
+  author_level: number;
+  author_hpr_id: string;
+  target_role: string;
+  acknowledged_by: string;
+  acknowledged_at: string | null;
+  created_at: string;
+}
+
+// --- Digital e-Prescription Engine ---
+export interface PrescriptionItemInput {
+  seq_no?: number;
+  category?: "Antimalarial" | "Supportive" | "Emergency";
+  drug_name: string;
+  generic_name?: string;
+  strength?: string;
+  form?: string;
+  dose_text?: string;
+  frequency_pattern?: string;
+  duration_days?: number;
+  total_quantity?: string;
+  route?: string;
+  instructions?: string;
+  dot_supervised?: boolean;
+}
+
+export interface PrescriptionItem extends Required<PrescriptionItemInput> {
+  id: number;
+  prescription_id: number;
+}
+
+export interface PrescriptionPreviewRequest {
+  language?: "en" | "te" | "hi";
+  override_allergies?: string[];
+  override_g6pd_status?: string;
+  override_lactating_infant_lt6m?: boolean;
+}
+
+export interface PrescriptionPreview {
+  case_id: number;
+  case_uid: string;
+  diagnosis_icd10: string;
+  diagnosis_text: string;
+  cdss_regimen_name: string;
+  primaquine_blocked: boolean;
+  primaquine_block_reason: string;
+  is_emergency_referral: boolean;
+  safety_warnings: string[];
+  clinical_advice: string;
+  followup_instructions: string;
+  referral_facility: string;
+  items: PrescriptionItemInput[];
+}
+
+export interface PrescriptionCreate {
+  diagnosis_icd10?: string;
+  diagnosis_text?: string;
+  cdss_regimen_name?: string;
+  safety_warnings?: string[];
+  clinical_advice?: string;
+  followup_instructions?: string;
+  referral_facility?: string;
+  language?: "en" | "te" | "hi";
+  created_by_name?: string;
+  created_by_role?: string;
+  sign_immediately?: boolean;
+  signed_by_name?: string;
+  signed_by_hpr_id?: string;
+  signed_by_reg_no?: string;
+  facility_hfr_id?: string;
+  override_reason?: string;
+  items: PrescriptionItemInput[];
+}
+
+export interface PrescriptionSignRequest {
+  signed_by_name?: string;
+  signed_by_hpr_id?: string;
+  signed_by_reg_no?: string;
+  facility_hfr_id?: string;
+}
+
+export interface PrescriptionDispenseRequest {
+  dispensed_by?: string;
+  batch_notes?: string;
+}
+
+export interface Prescription {
+  id: number;
+  rx_uid: string;
+  case_id: number;
+  version: number;
+  status: "Draft" | "Signed" | "Dispensed" | "Cancelled" | string;
+  diagnosis_icd10: string;
+  diagnosis_text: string;
+  cdss_regimen_name: string;
+  safety_warnings_json: string;
+  clinical_advice: string;
+  followup_instructions: string;
+  referral_facility: string;
+  language: string;
+  created_by_name: string;
+  created_by_role: string;
+  signed_by_name: string;
+  signed_by_hpr_id: string;
+  signed_by_reg_no: string;
+  facility_hfr_id: string;
+  signed_at: string | null;
+  signature_hash: string;
+  dispensed_by: string;
+  dispensed_at: string | null;
+  pdf_stored_path: string;
+  created_at: string;
+  items: PrescriptionItem[];
+}
+
+// --- Cross-Tier Record Routing ---
+export type RoutingChannel =
+  | "CITIZEN_VAULT"
+  | "ASHA_PQ_DOT"
+  | "SUBCENTRE_RACD"
+  | "IHIP_S"
+  | "IHIP_P"
+  | "IHIP_L"
+  | "ABDM_FHIR"
+  | "ESCALATION_L7_DMO"
+  | "ESCALATION_L8_DMHO"
+  | "ESCALATION_L9_STATE";
+
+export interface RecordRoutingRequest {
+  prescription_id?: number | null;
+  targets: RoutingChannel[];
+  remarks?: string;
+  priority?: "Normal" | "High" | "Critical";
+  routed_by_name?: string;
+  routed_by_role?: string;
+  routed_by_level?: number;
+}
+
+export interface RecordRouting {
+  id: number;
+  routing_uid: string;
+  case_id: number;
+  prescription_id: number | null;
+  target_channel: RoutingChannel | string;
+  target_role: string;
+  target_record_type: string;
+  target_record_id: string;
+  status: "Sent" | "Queued" | "Acknowledged" | "Failed" | string;
+  ack_ref: string;
+  routed_by_name: string;
+  routed_by_role: string;
+  routed_by_level: number;
+  remarks: string;
+  created_at: string;
+  acknowledged_at: string | null;
 }

@@ -35,7 +35,7 @@ import {
   IhipSummary,
   UrgentEscalation,
 } from "./api";
-import { SovereignVoiceEngine, VoiceState } from "./util/VoiceEngine";
+import { sharedVoiceEngine, SovereignVoiceEngine, VoiceState } from "./util/VoiceEngine";
 import {
   detectPriorityLanguage,
   dict,
@@ -132,13 +132,10 @@ export function App() {
     response: ChatResponse;
   } | null>(null);
   const orbHistoryRef = useRef<Array<{ role: "user" | "assistant"; text: string }>>([]);
-  const orbEngineRef = useRef<SovereignVoiceEngine | null>(null);
+  const orbEngineRef = useRef<SovereignVoiceEngine>(sharedVoiceEngine);
   const navScrollRef = useRef<HTMLDivElement | null>(null);
   const [navCanScrollLeft, setNavCanScrollLeft] = useState(false);
   const [navCanScrollRight, setNavCanScrollRight] = useState(false);
-  if (!orbEngineRef.current) {
-    orbEngineRef.current = new SovereignVoiceEngine();
-  }
 
   const selectedDistrict = scope === "asr" ? "Alluri Sitharama Raju" : undefined;
   const uiLang = toUiLang(langCode);
@@ -381,7 +378,7 @@ export function App() {
           text: g.spoken_text || g.greeting,
           langCode: g.lang_code || langCode,
           cb: orbCallbacks(),
-          fetchTtsBlob: (t, l) => api.voiceTts(t, l),
+          fetchTtsBlob: (t, l, s) => api.voiceTts(t, l, s),
           enableVadBargeIn: true,
         });
       })
@@ -505,19 +502,31 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    if (orbVoiceState !== "SPEAKING") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        sharedVoiceEngine.stopAll({ onStateChange: setOrbVoiceState });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [orbVoiceState]);
+
   const handleOrbTap = () => {
+    sharedVoiceEngine.unlockAudio();
     setOrbError("");
-    if (orbVoiceState === "SPEAKING") {
-      orbEngineRef.current?.bargeIn(langCode, orbCallbacks());
+    if (orbVoiceState === "SPEAKING" || orbVoiceState === "PROCESSING") {
+      orbEngineRef.current.bargeIn(langCode, orbCallbacks());
       return;
     }
     if (orbVoiceState === "LISTENING") {
-      orbEngineRef.current?.stopListening({ onStateChange: setOrbVoiceState });
+      orbEngineRef.current.stopListening({ onStateChange: setOrbVoiceState });
       return;
     }
     setChatOpen(false);
     setOrbOpen(true);
-    orbEngineRef.current?.startListening(langCode, orbCallbacks());
+    orbEngineRef.current.startListening(langCode, orbCallbacks());
   };
 
   const publicMenu: [string, string][] = [
@@ -1242,15 +1251,31 @@ export function App() {
 
       {/* Floating Sovereign Voice Orb + Compact Speaking/Barge-In Pill */}
       <div className={`fixed left-3 z-[1200] flex flex-col items-start gap-2 sm:left-4 ${session ? "bottom-24 md:bottom-4" : "bottom-3 sm:bottom-4"}`}>
-        {orbVoiceState === "SPEAKING" && (
-          <button
-            type="button"
-            onClick={() => orbEngineRef.current?.bargeIn(langCode, orbCallbacks())}
-            className="flex items-center gap-2 rounded-full border border-[#F7931E] bg-[#138808] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-lg transition hover:bg-[#0F6B06]"
-          >
-            <Volume2 className="h-3.5 w-3.5 animate-pulse" />
-            <span>Speaking • Tap to Barge-In</span>
-          </button>
+        {(orbVoiceState === "SPEAKING" || orbVoiceState === "PROCESSING") && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                sharedVoiceEngine.unlockAudio();
+                orbEngineRef.current.stopAll({ onStateChange: setOrbVoiceState });
+              }}
+              className="flex items-center gap-1.5 rounded-full border border-white/40 bg-[#C62828] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-lg transition hover:bg-[#991B1B]"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Stop</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sharedVoiceEngine.unlockAudio();
+                orbEngineRef.current.bargeIn(langCode, orbCallbacks());
+              }}
+              className="flex items-center gap-2 rounded-full border border-[#F7931E] bg-[#138808] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-lg transition hover:bg-[#0F6B06]"
+            >
+              <Volume2 className="h-3.5 w-3.5 animate-pulse" />
+              <span>{orbVoiceState === "PROCESSING" ? "Cancel & Speak" : "Barge-In & Speak"}</span>
+            </button>
+          </div>
         )}
 
         {(orbOpen || orbVoiceState === "LISTENING" || orbVoiceState === "PROCESSING" || orbReply || orbError) && (
@@ -1326,7 +1351,10 @@ export function App() {
                 <button
                   key={cmd}
                   type="button"
-                  onClick={() => void handleOrbTranscript(cmd)}
+                  onClick={() => {
+                    sharedVoiceEngine.unlockAudio();
+                    void handleOrbTranscript(cmd);
+                  }}
                   className="rounded-full border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-bold text-[#1B3A6B] hover:border-[#F7931E] hover:bg-[#FFF8E7]"
                 >
                   {cmd}

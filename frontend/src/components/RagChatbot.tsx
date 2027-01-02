@@ -26,7 +26,7 @@ import {
   PrescriptionGuidance,
   RiskMetrics,
 } from "../api";
-import { SovereignVoiceEngine, VoiceState } from "../util/VoiceEngine";
+import { sharedVoiceEngine, SovereignVoiceEngine, VoiceState } from "../util/VoiceEngine";
 
 interface ChatMessage {
   id: string;
@@ -415,10 +415,7 @@ export function RagChatbot({
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const lastExternalTurnIdRef = useRef<string | null>(null);
-  const voiceRef = useRef<SovereignVoiceEngine | null>(null);
-  if (!voiceRef.current) {
-    voiceRef.current = new SovereignVoiceEngine();
-  }
+  const voiceRef = useRef<SovereignVoiceEngine>(sharedVoiceEngine);
 
   useEffect(() => {
     if (!externalTurn || lastExternalTurnIdRef.current === externalTurn.id) return;
@@ -509,7 +506,7 @@ export function RagChatbot({
           text: toSpeak,
           langCode: res.lang_code || langCode,
           cb: buildVoiceCallbacks(),
-          fetchTtsBlob: (t, l) => api.voiceTts(t, l),
+          fetchTtsBlob: (t, l, s) => api.voiceTts(t, l, s),
           enableVadBargeIn: true,
         });
       }
@@ -557,6 +554,10 @@ export function RagChatbot({
     if (!query || busy) return;
     if (!textToSend) setInput("");
     setVoiceError("");
+    sharedVoiceEngine.unlockAudio();
+    if (voiceState === "SPEAKING") {
+      sharedVoiceEngine.stopAll({ onStateChange: setVoiceState });
+    }
 
     const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: "user", text: query };
     setMessages((prev) => [...prev, userMsg]);
@@ -585,7 +586,7 @@ export function RagChatbot({
         include_audio: false,
         history: historyTail,
       });
-      handleResponse(res, Boolean(opts?.viaVoice));
+      handleResponse(res, true);
       onVoiceSyncTurn?.(query, res);
     } catch {
       setVoiceState("IDLE");
@@ -613,18 +614,20 @@ export function RagChatbot({
   }, [pendingDoc]);
 
   const startVoiceCapture = () => {
+    sharedVoiceEngine.unlockAudio();
     setVoiceError("");
     setPartialTranscript("");
-    voiceRef.current?.startListening(langCode, buildVoiceCallbacks());
+    voiceRef.current.startListening(langCode, buildVoiceCallbacks());
   };
 
   const handleMicToggle = () => {
+    sharedVoiceEngine.unlockAudio();
     if (voiceState === "LISTENING") {
-      voiceRef.current?.stopListening({ onStateChange: setVoiceState });
+      voiceRef.current.stopListening({ onStateChange: setVoiceState });
       setPartialTranscript("");
       return;
     }
-    if (voiceState === "SPEAKING") {
+    if (voiceState === "SPEAKING" || voiceState === "PROCESSING") {
       handleBargeIn();
       return;
     }
@@ -632,9 +635,10 @@ export function RagChatbot({
   };
 
   const handleBargeIn = () => {
+    sharedVoiceEngine.unlockAudio();
     setVoiceError("");
     setPartialTranscript("");
-    voiceRef.current?.bargeIn(langCode, buildVoiceCallbacks());
+    voiceRef.current.bargeIn(langCode, buildVoiceCallbacks());
   };
 
   const handleDictateInput = () => {
@@ -797,6 +801,43 @@ export function RagChatbot({
                     >
                       {m.role === "assistant" ? <MarkdownMessage text={m.text} /> : m.text}
                     </div>
+                    {m.role === "assistant" && (
+                      <div className="mt-1 flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sharedVoiceEngine.unlockAudio();
+                            if (voiceState === "SPEAKING") {
+                              sharedVoiceEngine.stopAll({ onStateChange: setVoiceState });
+                              return;
+                            }
+                            const spoken = sanitizeDisplayText(m.text);
+                            if (spoken) {
+                              void sharedVoiceEngine.speakFromAudio({
+                                text: spoken,
+                                langCode,
+                                cb: buildVoiceCallbacks(),
+                                fetchTtsBlob: (t, l, s) => api.voiceTts(t, l, s),
+                                enableVadBargeIn: true,
+                              });
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#CBD5E1] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#1B3A6B] hover:border-[#F7931E] hover:bg-[#FFF8E7]"
+                        >
+                          {voiceState === "SPEAKING" ? (
+                            <>
+                              <VolumeX className="h-3 w-3 text-[#C62828]" />
+                              <span>Stop</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="h-3 w-3 text-[#138808]" />
+                              <span>Listen</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
                     {m.role === "assistant" && m.risk_metrics && <RiskMetricsBar metrics={m.risk_metrics} />}
                     {m.role === "assistant" && m.prescription && <PrescriptionCard rx={m.prescription} />}
                     {m.role === "assistant" && sourceTitles.length > 0 && (
@@ -840,7 +881,7 @@ export function RagChatbot({
           </div>
 
           {/* Sovereign Voice & Barge-In Status Strip */}
-          {(voiceState === "LISTENING" || voiceState === "SPEAKING" || voiceError) && (
+          {(voiceState === "LISTENING" || voiceState === "SPEAKING" || voiceState === "PROCESSING" || voiceError) && (
             <div className="border-t border-[#CBD5E1] bg-[#EEF4FF] px-3 py-1.5 text-[11px]">
               {voiceState === "LISTENING" && (
                 <div className="flex items-center justify-between gap-2 text-[#1B3A6B]">
@@ -852,26 +893,35 @@ export function RagChatbot({
                   </span>
                   <button
                     type="button"
-                    onClick={() => voiceRef.current?.stopListening({ onStateChange: setVoiceState })}
+                    onClick={() => voiceRef.current.stopListening({ onStateChange: setVoiceState })}
                     className="shrink-0 rounded bg-[#C62828] px-2 py-0.5 text-[10px] font-bold text-white"
                   >
                     Stop
                   </button>
                 </div>
               )}
-              {voiceState === "SPEAKING" && (
+              {(voiceState === "SPEAKING" || voiceState === "PROCESSING") && (
                 <div className="flex items-center justify-between gap-2 text-[#138808]">
                   <span className="inline-flex items-center gap-1.5 font-bold">
                     <Volume2 className="h-3.5 w-3.5 animate-pulse" />
-                    Speaking answer...
+                    {voiceState === "PROCESSING" ? "Thinking..." : "Speaking answer..."}
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleBargeIn}
-                    className="shrink-0 rounded bg-[#F7931E] px-2.5 py-1 text-[10px] font-extrabold text-white shadow hover:bg-[#D97706]"
-                  >
-                    Stop &amp; Speak (Barge-In)
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => voiceRef.current.stopAll({ onStateChange: setVoiceState })}
+                      className="shrink-0 rounded bg-[#C62828] px-2 py-1 text-[10px] font-extrabold text-white shadow hover:bg-[#991B1B]"
+                    >
+                      Stop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBargeIn}
+                      className="shrink-0 rounded bg-[#F7931E] px-2.5 py-1 text-[10px] font-extrabold text-white shadow hover:bg-[#D97706]"
+                    >
+                      Barge-In &amp; Speak
+                    </button>
+                  </div>
                 </div>
               )}
               {voiceError && <div className="font-semibold text-[#B91C1C]">{voiceError}</div>}
